@@ -6,7 +6,7 @@ import { findMapillary, findPhotos, PhotoError, type Photo } from '../core/photo
 import type { ModelConfig } from '../core/types';
 import type { Lang, Tr } from './i18n';
 import { FULL, fromFiles, getJson, pixels, secrets, type Region } from './images';
-import { partName } from './labels';
+import { legendName } from './labels';
 import { Credit, KeyField, RegionPhoto, Thumbs } from './PhotoTools';
 
 export interface PhotoState { list: Photo[]; current: Photo | null; region: Region }
@@ -93,7 +93,7 @@ export default function RefPanel({ active, t, lang, cfg, photos, setPhotos, laye
     <section className="sec"><h2>{t('partColors')}</h2>
       {layers.length ? <><p className="hint">{t(pick ? 'pickPart' : 'partHint')}</p>
         <ul className="parts" data-testid="part-colors">{layers.slice().reverse().map((l) => { const c = colors[l.key] ?? l.color; return <li key={l.key}>
-          <input type="color" value={c} aria-label={partName(l, t)} onChange={(e) => setColors({ ...colors, [l.key]: e.target.value })} /><span>{partName(l, t)}</span>
+          <input type="color" value={c} aria-label={legendName(l, t)} onChange={(e) => setColors({ ...colors, [l.key]: e.target.value })} /><span>{legendName(l, t)}</span>
           {pick && <button type="button" onClick={() => setColors({ ...colors, [l.key]: pick })}><i style={{ background: pick }} />{t('apply')}</button>}
           {colors[l.key] && !pick && <button type="button" onClick={() => { const n = { ...colors }; delete n[l.key]; setColors(n); }}>{t('undo')}</button>}</li>; })}</ul>
         {Object.keys(colors).length > 0 && <button type="button" onClick={() => setColors({})}>{t('resetColors')}</button>}</> : <p className="hint">{t('partEmpty')}</p>}

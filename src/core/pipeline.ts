@@ -2,28 +2,35 @@ import type { CrossSection, Manifold } from 'manifold-3d';
 import { buildingColors, reduceColors } from './colors';
 import { bboxAround, clipToRect, interiorPoint, pointInPoly, polyArea, projector, ringBounds } from './geo';
 import { buildingHeight, structureHeight, type HeightOrigin } from './heights';
+import { validateConfig } from './config';
 import { cristoSolid, enrichBuilding, LANDMARKS, towerSolid } from './landmarks';
-import { buildMonument, wavePaving, type BuiltMonument } from './monument/build';
+import { buildMonument, wavePaving } from './monument/build';
+import type { BuiltMonument } from './monument/kit';
+import { seedOf, type Design } from './monument/design';
 import { LIBRARY } from './monument/library';
+import { buildDesign, DEDICATED, isBridge, podiumOf, type DesignOpts } from './monument/place';
 import type { MonumentSpec } from './monument/spec';
 import { qualityGate, type Mesh, type MeshReport, type QualityGate } from './quality';
 import { orientedBox, roofSolid, taper } from './roofs';
-import { Arena, finalize, gridX, gridY, gridZ, heightfield, section, strokes, tidy, toPolys, type Grid, type Solid, type Wasm } from './solids';
+import { Arena, finalize, gridX, gridY, gridZ, heightfield, section, settled, strokes, tidy, toPolys, type Grid, type Solid, type Wasm } from './solids';
 import { loadFeatures, type SourceReport } from './sources';
-import { validateConfig } from './config';
 import { loadDem } from './terrarium';
+import { buildSolo } from './solo';
+import { facade, FACADE_MIN, pickRoof, terrace, townPalette } from './surroundings';
 import { textSection } from './text';
 import { LAYER_COLORS, PROFILES, type Building, type LayerId, type MapFeatures, type ModelConfig, type Notice, type Platform, type Poly, type Progress, type Pt, type Tags } from './types';
 
 export interface MeshStats { vertices: number; triangles: number; volumeCm3: number; sizeMm: number[]; watertight: boolean; components: number; boundaryEdges: number; nonManifoldEdges: number; misorientedEdges: number }
 /** `key` identifica a peça (ex.: "monument:dome"); `part` é a parte do monumento/calçamento ou wall/roof nos prédios coloridos. */
-export interface LayerResult { id: LayerId; key: string; color: string; part?: string; mesh: Mesh; stats: MeshStats; gate: QualityGate }
+export interface LayerResult { id: LayerId; key: string; color: string; part?: string; mesh: Mesh; /** Estrutura dona de cada triângulo (índice em `structures`, −1 = nenhuma); só em prédios e monumento. */ owner?: Int32Array; stats: MeshStats; gate: QualityGate }
 export interface ModelStats extends MeshStats {
   scale: number; ratio: number; reliefM: [number, number]; reliefMm: number; demZoom: number;
   buildings: number; buildingsTotal: number; discarded: number; heightOrigins: Record<HeightOrigin, number>; heightsMm: [number, number];
   coloredBuildings: number; monument: string | null; roads: number; waterCm2: number; repairs: number; ms: number;
 }
-export interface ModelResult { config: ModelConfig; solid: Mesh; layers: LayerResult[]; stats: ModelStats; gate: QualityGate; layersGate: QualityGate; source: SourceReport; notices: Notice[] }
+/** Estrutura selecionável na prévia, com a caixa em mm. `front` é o rumo (rad) de onde ela se vê melhor. */
+export interface Structure { name: string; kind: 'monument' | 'building'; min: [number, number, number]; max: [number, number, number]; front?: number }
+export interface ModelResult { config: ModelConfig; structures: Structure[]; solid: Mesh; layers: LayerResult[]; stats: ModelStats; gate: QualityGate; layersGate: QualityGate; source: SourceReport; notices: Notice[] }
 
 export const statsOf = (r: MeshReport): MeshStats => ({
   vertices: r.vertices, triangles: r.triangles, volumeCm3: r.volumeMm3 / 1000, sizeMm: r.size, watertight: r.watertight, components: r.components.length,
@@ -34,6 +41,7 @@ export const statsOf = (r: MeshReport): MeshStats => ({
 export async function generateModel(w: Wasm, pf: Platform, cfg: ModelConfig, progress: Progress): Promise<ModelResult> {
   const errs = validateConfig(cfg);
   if (errs.length) throw new Error('CONFIG: ' + errs.join(','));
+  if (cfg.solo) return buildSolo(w, cfg, [], progress);
   const notices: Notice[] = [], proj = projector(cfg.lat, cfg.lon), innerW = cfg.widthMm - (cfg.frame ? 2 * cfg.frameWidthMm : 0), innerD = cfg.depthMm - (cfg.frame ? 2 * cfg.frameWidthMm : 0);
   const hwM = cfg.areaM / 2, hhM = (cfg.areaM * innerD) / innerW / 2;
   progress('start', 0.03);
@@ -86,6 +94,12 @@ export function buildModel(w: Wasm, cfg: ModelConfig, feats: MapFeatures, dem: {
     // ---------- Monumento detalhado: posição, orientação e praça ----------
     const site = planMonument(cfg, feats, proj, S, hw, hh, notices);
     let paving = A.keep(new w.CrossSection([]));
+    if (site?.design && isBridge(site.design) && !roads.isEmpty()) {
+      // O tabuleiro passa no alto: a via do mapa sob ele seria uma segunda pista rente à água.
+      const c = Math.cos(site.angle), s = Math.sin(site.angle), L = (site.lengthM ?? site.design.l) * S * 0.5, hw2 = Math.max((site.design.b * 0.5 + 9) * S, 5 * minFeature), O: Pt = [site.at[0] * S, site.at[1] * S];
+      const strip = A.keep(w.CrossSection.nonZero([([[-L, -hw2], [L, -hw2], [L, hw2], [-L, hw2]] as Pt[]).map(([x, y]): Pt => [O[0] + x * c - y * s, O[1] + x * s + y * c])]));
+      roads = A.keep(tidy(A.keep(roads.subtract(strip)), d2, 0.02));
+    }
     if (site && cfg.roads && site.square) {
       // As ruas que contornam a praça ficam; os caminhos dentro dela dão lugar ao calçamento.
       const streets = A.keep(strokes(w, usedRoads.filter((r) => r.rank >= 3).map((r) => ({ pts: r.pts.map(([x, y]): Pt => [x * S, y * S]), width: Math.max(r.widthM * S, strokeMin) }))));
@@ -160,7 +174,11 @@ export function buildModel(w: Wasm, cfg: ModelConfig, feats: MapFeatures, dem: {
     // ---------- Prédios e monumentos ----------
     progress('buildings', 0.56);
     const bs: Manifold[] = [], tint: (string | null)[] = [], origins: Record<HeightOrigin, number> = { height: 0, levels: 0, estimate: 0 };
-    let built: { m: BuiltMonument; spec: MonumentSpec; parts: { key: string; solid: Manifold }[] } | null = null, colored = 0;
+    const structures: Structure[] = [], prints: { polys: Poly[]; box: ReturnType<typeof ringBounds>; id: number; z1: number }[] = [], town = townPalette(cfg), detail = cfg.detailSurroundings, near = new Map<number, number[]>(), cellKey = (x: number, y: number) => Math.floor((x + 1000) / 4) * 4096 + Math.floor((y + 1000) / 4);
+    /** Prédio (índice de estrutura) no ponto, em mm; −1 = nenhum. O mais alto vence quando há sobreposição. */
+    const ownerAt = (x: number, y: number, z = 0): number => { let best = -1, top = -Infinity; for (const i of near.get(cellKey(x, y)) ?? []) { const p = prints[i]; if (x < p.box.x0 || x > p.box.x1 || y < p.box.y0 || y > p.box.y1 || !p.polys.some((q) => pointInPoly(x, y, q))) continue; if (p.z1 + 0.6 >= z && p.z1 > top) { top = p.z1; best = p.id; } } return best; };
+    const register = (polys: Poly[], id: number, z1: number) => { for (const p of polys) { const b = ringBounds(p[0]), i = prints.push({ polys: [p], box: b, id, z1 }) - 1; for (let x = Math.floor((b.x0 + 1000) / 4); x <= Math.floor((b.x1 + 1000) / 4); x++) for (let y = Math.floor((b.y0 + 1000) / 4); y <= Math.floor((b.y1 + 1000) / 4); y++) { const k = x * 4096 + y; const l = near.get(k); if (l) l.push(i); else near.set(k, [i]); } } };
+    let built: { m: BuiltMonument; name: string; palette: Record<string, string | undefined>; parts: { key: string; solid: Manifold }[] } | null = null, colored = 0;
     let used = 0, discarded = 0, hMin = Infinity, hMax = 0, total = 0;
     const footing = low + 0.6, zFloor = 0.3;
     const groundUnder = (polys: Poly[]) => {
@@ -193,7 +211,7 @@ export function buildModel(w: Wasm, cfg: ModelConfig, feats: MapFeatures, dem: {
       if (c.isEmpty() || c.area() < 0.01) { c.delete(); return null; }
       return c;
     };
-    const addSolid = (polys: Poly[], z0: number, z1: number, roofMm: number, tags: Tags, tall: boolean, paint: { wall: string | null; roof: string | null } = NO_PAINT): boolean => {
+    const addSolid = (polys: Poly[], z0: number, z1: number, roofMm: number, tags: Tags, tall: boolean, paint: { wall: string | null; roof: string | null } = NO_PAINT, fac: { id: string; ground: number; self: number } | null = null): boolean => {
       const cs = footprint(polys, tall);
       if (!cs) return false;
       const shape = tags['roof:shape'] ?? 'flat';
@@ -206,6 +224,16 @@ export function buildModel(w: Wasm, cfg: ModelConfig, feats: MapFeatures, dem: {
           part.delete();
         }
         if (roofs.length) { const u = w.Manifold.union(roofs); roof = u.translate(0, 0, z1 - roofMm); u.delete(); roofs.forEach((r) => r.delete()); }
+      }
+      if (fac) {
+        // Entorno detalhado: janelas rebaixadas até o beiral e, no telhado plano, platibanda com terraço.
+        const q = { minFeature, minRelief, S, V, id: fac.id, blocked: (x: number, y: number) => { const o = ownerAt(x, y); return (o >= 0 && o !== fac.self) || Math.abs(x) > hw - 0.3 || Math.abs(y) > hh - 0.3; } }, eave = roof ? z1 - roofMm : z1, ws = facade(w, cs, z0, fac.ground, eave + (roof ? 0.002 : 0), q), t = roof ? null : terrace(w, cs, z1, q), key = paint.wall && `wall:${paint.wall}`;
+        const walls = [...(ws ?? []), ...(t?.wall ?? [])];
+        if (!ws) { const e = cs.extrude(Math.max(0.05, eave - z0)); walls.push(e.translate(0, 0, z0)); e.delete(); }
+        const u = walls.length > 1 ? w.Manifold.union(walls) : walls[0]; if (walls.length > 1) walls.forEach((m) => m.delete());
+        bs.push(A.keep(u)); tint[bs.length - 1] = key; const top2 = roof ?? t?.floor;
+        if (top2) { bs.push(A.keep(top2)); tint[bs.length - 1] = (paint.roof ?? paint.wall) && `${paint.roof ? 'roof' : 'wall'}:${paint.roof ?? paint.wall}`; }
+        cs.delete(); return true;
       }
       // Telhado plano com cor própria vira uma laje fina no topo, para existir como peça de filamento.
       const cap = !roof && paint.roof && paint.roof !== paint.wall ? Math.min((z1 - z0) * 0.5, Math.max(0.4, minRelief)) : 0;
@@ -220,15 +248,16 @@ export function buildModel(w: Wasm, cfg: ModelConfig, feats: MapFeatures, dem: {
 
     const V = S * cfg.buildingScale;
     if (site) {
-      const { spec, at, angle } = site, c = Math.cos(angle), s = Math.sin(angle), O: Pt = [at[0] * S, at[1] * S], world = ([x, y]: Pt): Pt => [O[0] + x * c - y * s, O[1] + x * s + y * c];
-      const opts = { sx: S, sz: V, minFeature, minRelief };
+      const { spec, design, at, angle } = site, c = Math.cos(angle), s = Math.sin(angle), O: Pt = [at[0] * S, at[1] * S], world = ([x, y]: Pt): Pt => [O[0] + x * c - y * s, O[1] + x * s + y * c], K = site.enlarge ?? 1;
+      const opts = { sx: S * K, sz: V * K, minFeature, minRelief }, podM = design ? podiumOf(design) : spec!.podium.heightM, dq: DesignOpts = { pediment: cfg.pediment, dims: site.dims, lengthM: site.lengthM }, make = (podiumMm: number, belowMm: number) => { const o = { ...opts, podiumMm, belowMm }; return design ? buildDesign(w, design, o, dq) : (buildMonument(w, spec!, o) as BuiltMonument); };
       // Primeira passada só para conhecer a planta com escada; a segunda usa as cotas reais do terreno sob ela.
-      const probe = buildMonument(w, spec, { ...opts, podiumMm: Math.max(0.3, spec.podium.heightM * V), belowMm: 5 });
+      const probe = make(design && isBridge(design) ? 0 : Math.max(0.3, podM * V * K), 5);
       probe.parts.forEach((p) => p.solid.delete());
-      const q = probe.box, corners = ([[q.x0, q.y0], [q.x1, q.y0], [q.x1, q.y1], [q.x0, q.y1]] as Pt[]).map(world), g = groundUnder([[corners]]);
+      const q = probe.box, corners = ([[q.x0, q.y0], [q.x1, q.y0], [q.x1, q.y1], [q.x0, q.y1]] as Pt[]).map(world), g = groundUnder([[corners]]), bridge = !!design && isBridge(design);
       const door = groundUnder([[([[q.x1 - 1, -1], [q.x1, -1], [q.x1, 1], [q.x1 - 1, 1]] as Pt[]).map(world)]]);
-      const rise = Math.max(gRise, roadOff), floor = Math.max(g.max + rise + 0.2, door.max + rise + spec.podium.heightM * V);
-      const m = buildMonument(w, spec, { ...opts, podiumMm: floor - door.max - rise, belowMm: floor - Math.max(zFloor, g.min - footing) });
+      // Pontes partem do nível da água (o ponto mais baixo sob o tabuleiro); o resto fica acima do terreno.
+      const rise = Math.max(gRise, roadOff), floor = bridge ? g.min - (hasWater ? wDepth : 0) : Math.max(g.max + rise + 0.2, door.max + rise + podM * V * K);
+      const m = make(bridge ? 0 : floor - door.max - rise, floor - (bridge ? zFloor : Math.max(zFloor, g.min - footing)));
       const lim = w.Manifold.cube([2 * hw - 0.02, 2 * hh - 0.02, 2000], true), cutIt = corners.some(([x, y]) => Math.abs(x) > hw - 0.02 || Math.abs(y) > hh - 0.02);
       const parts = m.parts.map((p) => {
         const r = p.solid.rotate([0, 0, (angle * 180) / Math.PI]), t = r.translate(O[0], O[1], floor);
@@ -238,10 +267,16 @@ export function buildModel(w: Wasm, cfg: ModelConfig, feats: MapFeatures, dem: {
         return { key: p.key as string, solid: A.keep(k) };
       }).filter((p) => !p.solid.isEmpty());
       lim.delete();
-      built = { m, spec, parts };
-      hMax = Math.max(hMax, (spec.wallHeightM + (spec.dome ? spec.dome.drumHeightM + spec.dome.heightM + spec.dome.lanternHeightM : spec.roof.heightM)) * V);
-      if (cutIt) notices.push({ code: 'monumentCut', params: { name: spec.name } });
-      notices.push({ code: site.library ? 'monumentDetailed' : 'monumentAi', params: { name: spec.name } });
+      built = { m, name: site.name, palette: (design?.palette ?? spec!.palette) as Record<string, string | undefined>, parts };
+      const bb = parts.map((p) => p.solid.boundingBox()), mn = (i: number) => Math.min(...bb.map((x) => x.min[i])), mx = (i: number) => Math.max(...bb.map((x) => x.max[i]));
+      // Da ponte interessa o vão estaiado, não os quilômetros de acesso: a caixa cobre só o mastro e os estais.
+      const half = bridge ? Math.min(230, (site.lengthM ?? design!.l) / 2) * S : Infinity, bx = Math.abs(c) * half + 3, by = Math.abs(s) * half + 3, lo = (i: number, r: number) => (bridge ? Math.max(mn(i), O[i] - r) : mn(i)), hi = (i: number, r: number) => (bridge ? Math.min(mx(i), O[i] + r) : mx(i));
+      structures.push({ name: site.name, kind: 'monument', min: [lo(0, bx), lo(1, by), floor], max: [hi(0, bx), hi(1, by), mx(2)], front: bridge ? angle - Math.PI / 2 : angle });
+      hMax = Math.max(hMax, mx(2) - floor);
+      // A ponte segue além do recorte de propósito; só os demais merecem o aviso.
+      if (cutIt && !bridge) notices.push({ code: 'monumentCut', params: { name: site.name } });
+      notices.push({ code: !design ? (site.library ? 'monumentDetailed' : 'monumentAi') : design.dedicated ? 'monumentDedicated' : design.curated ? 'designCurated' : 'designTypology', params: { name: site.name } });
+      if (K > 1.01) notices.push({ code: 'landmarkSymbolic', params: { name: site.name } });
       site.ring = corners;
     }
     if (cfg.buildings) {
@@ -251,7 +286,7 @@ export function buildModel(w: Wasm, cfg: ModelConfig, feats: MapFeatures, dem: {
       for (const lm of LANDMARKS) {
         const at = proj.fwd(lm.lon, lm.lat);
         if (Math.abs(at[0]) * S > hw || Math.abs(at[1]) * S > hh) continue;
-        if (site?.id === lm.id) { seen.add(lm.id); continue; }
+        if (site?.id === lm.id || (site?.id !== undefined && site.ring && pointInPoly(at[0] * S, at[1] * S, [site.ring]))) { seen.add(lm.id); continue; }
         if (list.some((b) => enrichBuilding(b, at, lm.id))) { seen.add(lm.id); notices.push({ code: 'landmark', params: { name: lm.name } }); }
         if (lm.id === 'cristo') {
           const s = Math.max(V, 8 / 38);
@@ -288,15 +323,20 @@ export function buildModel(w: Wasm, cfg: ModelConfig, feats: MapFeatures, dem: {
         // Telhado que coincide com a cor padrão, sobre parede colorida, ainda precisa ser separado.
         return { wall: own(c.wall), roof: c.roof ? own(c.roof) ?? (own(c.wall) ? LAYER_COLORS.buildings : null) : null };
       };
-      for (const b of list) {
-        const paint = paintOf(b.tags);
-        if (paint.wall || paint.roof || b.parts.some((p) => { const c = paintOf(p.tags, b.tags); return c.wall || c.roof; })) colored++;
+      // Primeiro o cadastro de todas as plantas: a fachada detalhada precisa saber quais lados estão encostados num vizinho.
+      const owners = list.map((b) => { const o = mm(b.polys), id = structures.push({ name: b.tags.name ?? '', kind: 'building', min: [Infinity, Infinity, 0], max: [-Infinity, -Infinity, 0] }) - 1; register(o, id, 0); return id; });
+      const fine = new Set(detail ? list.filter((b) => 2 * orientedBox(b.polys[0][0]).hs * S >= FACADE_MIN * Math.max(minFeature, 0.12)).sort((x, y) => area(y.polys) - area(x.polys)).slice(0, 900) : []), osmPaint = paintOf;
+      const toned = (b: Building, t: Tags, parent?: Tags) => { const c = osmPaint(t, parent); if (!detail || !cfg.osmColors) return c; const h = seedOf(b.id); return { wall: c.wall ?? (buildingColors(t, parent).wall ? null : town.walls[h % town.walls.length]), roof: c.roof ?? town.roofs[(h >>> 5) % town.roofs.length] }; };
+      for (const [bi, b] of list.entries()) {
+        const paint = toned(b, b.tags), self = owners[bi], osm = paintOf(b.tags);
+        if (osm.wall || osm.roof || b.parts.some((p) => { const c = paintOf(p.tags, b.tags); return c.wall || c.roof; })) colored++;
         const outline = mm(b.polys), a = area(b.polys), width = 2 * orientedBox(b.polys[0][0]).hs;
         const g = groundUnder(outline), z0 = Math.max(zFloor, g.min - footing), H = buildingHeight(b.tags, a, b.id, width, local);
         const zTop = (h: number) => Math.max(g.med + h * V, g.max + Math.max(0.3, minRelief * 0.75));
         // Mais baixo que uma fração de camada de impressão: não existiria na peça.
         if (!b.parts.length && H.top * V < minRelief * 0.3) { discarded++; continue; }
-        let ok = false;
+        let ok = false, zMax = 0;
+        const facOf = (id: string) => (fine.has(b) ? { id, ground: g.max, self } : null);
         const tower = b.tags['building:shape'] === 'pyramidal' && b.polys[0].length === 1;
         if (tower) {
           const t = towerSolid(w, b, S, H.top * V), foot = footprint(outline, true);
@@ -316,16 +356,19 @@ export function buildModel(w: Wasm, cfg: ModelConfig, feats: MapFeatures, dem: {
             if (carried) base = Math.max(z0, zTop(h.min) - 0.05);
             else if (tower) continue; // plataformas largas da torre já estão no perfil
           }
-          if (addSolid(mm(p.polys), base, zTop(h.top), h.roof * V, p.tags, h.top > 12, paintOf(p.tags, b.tags))) { ok = true; hMax = Math.max(hMax, h.top * V); hMin = Math.min(hMin, h.top * V); origins[h.origin]++; }
+          if (addSolid(mm(p.polys), base, zTop(h.top), h.roof * V, p.tags, h.top > 12, toned(b, p.tags, b.tags), fine.has(b) && /^(flat)?$/.test(p.tags['roof:shape'] ?? '') && 2 * orientedBox(p.polys[0][0]).hs * S >= FACADE_MIN * minFeature ? { id: p.id, ground: Math.max(base, g.max), self } : null)) { ok = true; zMax = Math.max(zMax, zTop(h.top)); hMax = Math.max(hMax, h.top * V); hMin = Math.min(hMin, h.top * V); origins[h.origin]++; }
         }
         // building:part substitui o contorno; o que as partes não cobrem só permanece se for relevante, e baixo.
         if (!tower && (!parts.length || partArea < a * 0.6)) {
           let h = H;
           if (parts.length) { const lowest = Math.min(...parts.map((q) => q.h.top)); h = { ...H, top: Math.min(H.top, Math.max(3, lowest)), roof: 0 }; }
           const base = H.min > 0 && supports.some((o) => o.b !== b && buildingUnder(o, b, H.min)) ? Math.max(z0, zTop(H.min) - 0.05) : z0;
-          if (addSolid(outline, base, zTop(h.top), h.roof * V, b.tags, h.top > 12, paint)) { ok = true; hMax = Math.max(hMax, h.top * V); hMin = Math.min(hMin, h.top * V); origins[H.origin]++; }
+          let tags = b.tags, rMm = h.roof * V, z1 = zTop(h.top);
+          if (detail && !parts.length && fine.has(b)) { const st = pickRoof(b.id, b.tags, b.polys[0][0], a, h.top); if (st !== 'flat' && b.polys.length === 1 && b.polys[0].length === 1) { const r = Math.min(width * (st === 'skillion' ? 0.2 : 0.32), 4.5, h.top * 0.45) * V; if (r >= 1.5 * minRelief) { tags = { ...b.tags, 'roof:shape': st }; rMm = r; z1 += r * 0.35; } } }
+          if (addSolid(outline, base, z1, rMm, tags, h.top > 12, paint, facOf(b.id))) { ok = true; zMax = Math.max(zMax, z1); hMax = Math.max(hMax, h.top * V); hMin = Math.min(hMin, h.top * V); origins[H.origin]++; }
         } else if (tower) { origins[H.origin]++; hMax = Math.max(hMax, H.top * V); }
-        if (ok) used++; else discarded++;
+        if (tower) zMax = g.med + H.top * V;
+        if (ok) { used++; const bx = outline.map((p) => ringBounds(p[0])); structures[self].min = [Math.min(...bx.map((x) => x.x0)), Math.min(...bx.map((x) => x.y0)), g.med]; structures[self].max = [Math.max(...bx.map((x) => x.x1)), Math.max(...bx.map((x) => x.y1)), zMax]; for (const i of prints.keys()) if (prints[i].id === self) prints[i].z1 = zMax; } else discarded++;
       }
       for (const s of feats.structures) {
         const c: Pt = [s.at[0] * S, s.at[1] * S], h = structureHeight(s.tags);
@@ -396,12 +439,14 @@ export function buildModel(w: Wasm, cfg: ModelConfig, feats: MapFeatures, dem: {
       if (p.isEmpty() || p.volume() < 0.02) return;
       const s = finalize(w, A.keep(p.simplify(0.001)).translate(0, 0, 0), false, bounds);
       if (!s.report.triangles) return;
-      layers.push(layerResult(id, s, color, part));
-      taken = taken ? A.keep(taken.add(p)) : p;
+      const layer = layerResult(id, s, color, part);
+      if (id === 'monument') layer.owner = new Int32Array(s.mesh.indices.length / 3); else if (id === 'buildings') layer.owner = ownersOf(s.mesh, ownerAt);
+      layers.push(layer);
+      taken = settled(A, taken ? A.keep(taken.add(p)) : p);
     };
     piece('text', letters, false);
     piece('frame', frame, false);
-    if (built) for (const p of built.parts) piece('monument', p.solid, false, p.key, built.spec.palette[p.key as keyof MonumentSpec['palette']]);
+    if (built) for (const p of built.parts) piece('monument', p.solid, false, p.key, built.palette[p.key]);
     // Telhados antes das paredes: na zona de contato vale a cor do telhado.
     const groups = new Map<string, Manifold[]>();
     bs.forEach((m, i) => { const k = tint[i]; if (k) groups.set(k, [...(groups.get(k) ?? []), m]); });
@@ -409,7 +454,7 @@ export function buildModel(w: Wasm, cfg: ModelConfig, feats: MapFeatures, dem: {
     const plain = bs.filter((_, i) => !tint[i]);
     piece('buildings', groups.size ? (plain.length ? A.keep(w.Manifold.union(plain)) : null) : city, false);
     piece('roads', roadSolid, true);
-    const pal = built?.spec.palette;
+    const pal = built?.palette;
     piece('paving', pavingDark, true, 'pavingDark', pal?.pavingDark);
     piece('paving', pavingLight, true, 'pavingLight', pal?.pavingLight);
     if (hasWater) piece('water', drape(water, -wDepth), true);
@@ -419,16 +464,26 @@ export function buildModel(w: Wasm, cfg: ModelConfig, feats: MapFeatures, dem: {
 
     progress('done', 1);
     return {
-      config: cfg, solid: solid.mesh, layers: layers.reverse(), gate, layersGate, source, notices,
+      config: cfg, structures, solid: solid.mesh, layers: layers.reverse(), gate, layersGate, source, notices,
       stats: {
         ...statsOf(solid.report), scale: S, ratio: Math.round(1000 / S), reliefM: [h0, h1], reliefMm, demZoom: dem?.zoom ?? 0,
         buildings: used, buildingsTotal: total, discarded, heightOrigins: origins, heightsMm: [Number.isFinite(hMin) ? hMin : 0, hMax],
-        coloredBuildings: colored, monument: built?.spec.name ?? null, roads: usedRoads.length, waterCm2: water.area() / 100, repairs: solid.repairs, ms: Date.now() - t0,
+        coloredBuildings: colored, monument: built?.name ?? null, roads: usedRoads.length, waterCm2: water.area() / 100, repairs: solid.repairs, ms: Date.now() - t0,
       },
     };
   } finally { A.dispose(); }
 }
 
+/** Prédio de cada triângulo: o centroide, levemente recuado para dentro da parede, é procurado nas plantas. */
+function ownersOf(m: Mesh, at: (x: number, y: number, z: number) => number): Int32Array {
+  const p = m.positions, t = m.indices, out = new Int32Array(t.length / 3);
+  for (let i = 0; i < out.length; i++) {
+    const a = t[i * 3] * 3, b = t[i * 3 + 1] * 3, c = t[i * 3 + 2] * 3, ux = p[b] - p[a], uy = p[b + 1] - p[a + 1], uz = p[b + 2] - p[a + 2], vx = p[c] - p[a], vy = p[c + 1] - p[a + 1], vz = p[c + 2] - p[a + 2];
+    const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, l = Math.hypot(nx, ny, ux * vy - uy * vx) || 1, x = (p[a] + p[b] + p[c]) / 3 - (nx / l) * 0.06, y = (p[a + 1] + p[b + 1] + p[c + 1]) / 3 - (ny / l) * 0.06;
+    out[i] = at(x, y, (p[a + 2] + p[b + 2] + p[c + 2]) / 3);
+  }
+  return out;
+}
 const NO_PAINT = { wall: null, roof: null };
 export function layerResult(id: LayerId, s: Solid, color: string, part?: string): LayerResult {
   // Paredes e telhados coloridos se repetem por cor; as demais partes são únicas.
@@ -445,7 +500,10 @@ function buildingUnder(o: { b: Building; h: { min: number; top: number }; box: R
   return o.b.polys.some((p) => pointInPoly(pt[0], pt[1], p));
 }
 
-export interface Site { id: string; library: boolean; spec: MonumentSpec; at: Pt; angle: number; square: Poly[] | null; ring?: Pt[] }
+export interface Site {
+  id: string; name: string; library: boolean; /** Especificação da IA/JSON ou da biblioteca. */ spec?: MonumentSpec; /** Projeto do catálogo ou marco dedicado (tem precedência sobre `spec`). */ design?: Design;
+  at: Pt; angle: number; square: Poly[] | null; ring?: Pt[]; dims?: { widthM: number; lengthM: number }; lengthM?: number; /** Ampliação simbólica de peças que sumiriam na escala. */ enlarge?: number;
+}
 /** Escolhe o monumento a detalhar: o do usuário (IA/JSON) ou o da biblioteca que cair na área, ajustado ao contorno do OSM. */
 export function planMonument(cfg: ModelConfig, feats: MapFeatures, proj: ReturnType<typeof projector>, S: number, hw: number, hh: number, notices: Notice[]): Site | null {
   const inside = (p: Pt) => Math.abs(p[0]) * S < hw - 1 && Math.abs(p[1]) * S < hh - 1;
@@ -456,9 +514,11 @@ export function planMonument(cfg: ModelConfig, feats: MapFeatures, proj: ReturnT
     const { spec, lat, lon, bearing: deg } = cfg.monument, at = proj.fwd(lon, lat);
     if (!inside(at)) notices.push({ code: 'monumentOutside', params: { name: spec.name } });
     else if (tooSmall(spec)) notices.push({ code: 'monumentTooSmall', params: { name: spec.name } });
-    else return { id: 'custom', library: false, spec, at, angle: bearing(deg), square: null };
+    else return { id: 'custom', name: spec.name, library: false, spec, at, angle: bearing(deg), square: null };
   }
   if (!cfg.detailed || !cfg.buildings) return null;
+  const chosen = cfg.destination && !cfg.destination.design.dedicated ? placeInCity(cfg, feats, proj, S, inside, notices) : null;
+  if (chosen) return chosen;
   for (const e of LIBRARY) {
     const lm = LANDMARKS.find((l) => l.id === e.id)!, at = proj.fwd(lm.lon, lm.lat);
     if (!inside(at)) continue;
@@ -477,9 +537,41 @@ export function planMonument(cfg: ModelConfig, feats: MapFeatures, proj: ReturnT
     const named = e.square ? feats.squares?.find((q) => q.name.includes(e.square!) && q.polys.some((p) => polyArea(p) > 2000)) : undefined;
     const r = Math.max(spec.depthM, spec.widthM) * 0.75, ca = Math.cos(angle), sa = Math.sin(angle);
     const around: Poly[] = [[([[-r, -r * 0.7], [r * 1.9, -r * 0.7], [r * 1.9, r * 0.7], [-r, r * 0.7]] as Pt[]).map(([x, y]): Pt => [c[0] + x * ca - y * sa, c[1] + x * sa + y * ca])]];
-    return { id: e.id, library: true, spec, at: c, angle, square: e.square ? named?.polys ?? around : null };
+    return { id: e.id, name: e.name, library: true, spec, design: DEDICATED[0].design, dims: { widthM: spec.widthM, lengthM: spec.depthM + (spec.portico?.depthM ?? 0) }, at: c, angle, square: e.square ? named?.polys ?? around : null };
+  }
+  for (const d of DEDICATED.slice(1)) {
+    const at = proj.fwd(d.lon, d.lat);
+    if (!inside(at)) continue;
+    if (d.design.b * S < (isBridge(d.design) ? 2.5 : 7) * Math.max(1, PROFILES[cfg.profile].minFeature / 0.4)) { notices.push({ code: 'monumentTooSmall', params: { name: d.name } }); continue; }
+    // A ponte real tem 3,6 km: o tabuleiro continua até a borda do recorte.
+    return { id: d.id, name: d.name, library: true, design: d.design, at, angle: bearing(d.front), square: null, lengthM: isBridge(d.design) ? Math.min(3400, Math.max(640, 2.9 * Math.hypot(hw, hh) / S)) : undefined };
   }
   return null;
+}
+/** Encaixa o monumento do catálogo no mapa: planta e orientação do prédio do OSM no ponto, ou da via, no caso das pontes. */
+function placeInCity(cfg: ModelConfig, feats: MapFeatures, proj: ReturnType<typeof projector>, S: number, inside: (p: Pt) => boolean, notices: Notice[]): Site | null {
+  const { id, name, lat, lon } = cfg.destination!, at = proj.fwd(lon, lat); let g = cfg.destination!.design;
+  if (!inside(at)) return null;
+  const seg = (p: Pt, a: Pt, b: Pt) => { const vx = b[0] - a[0], vy = b[1] - a[1], t = Math.max(0, Math.min(1, ((p[0] - a[0]) * vx + (p[1] - a[1]) * vy) / (vx * vx + vy * vy || 1))); return { d: Math.hypot(p[0] - a[0] - t * vx, p[1] - a[1] - t * vy), q: [a[0] + t * vx, a[1] + t * vy] as Pt, dir: Math.atan2(vy, vx), len: Math.hypot(vx, vy) }; };
+  const roads = feats.roads.flatMap((r) => r.pts.slice(1).map((b, i) => ({ ...seg(at, r.pts[i], b), rank: r.rank })));
+  if (isBridge(g)) {
+    const best = roads.filter((r) => r.d < 160 && r.len > 4).sort((a, b) => a.d - a.rank * 12 - Math.min(40, a.len / 8) - (b.d - b.rank * 12 - Math.min(40, b.len / 8)))[0];
+    if (Math.max(g.l, g.b) * S < 25) { notices.push({ code: 'monumentTooSmall', params: { name } }); return null; }
+    return { id, name, library: true, design: g, at: best ? best.q : at, angle: best?.dir ?? 0, square: null };
+  }
+  let c = at, angle = -Math.PI / 2;
+  const hit = feats.buildings.find((b) => b.polys.some((p) => pointInPoly(at[0], at[1], p))) ?? feats.buildings.filter((b) => area(b.polys) > Math.min(600, g.l * g.b * 0.35)).map((b) => { const q = ringBounds(b.polys[0][0]), x = (q.x0 + q.x1) / 2 - at[0], y = (q.y0 + q.y1) / 2 - at[1]; return { b, d: Math.hypot(x, y) }; }).filter((x) => x.d < 45).sort((x, y) => x.d - y.d)[0]?.b;
+  const nearest = (p: Pt) => { let d = Infinity; for (const r of feats.roads) if (r.rank >= 2) for (let i = 1; i < r.pts.length; i++) d = Math.min(d, seg(p, r.pts[i - 1], r.pts[i]).d); return d; };
+  if (hit) {
+    const o = orientedBox(hit.polys[0][0]), deep = g.l >= g.b, u: Pt = deep ? o.u : [-o.u[1], o.u[0]], len = 2 * (deep ? o.hl : o.hs), wid = 2 * (deep ? o.hs : o.hl), kl = len / g.l, kb = wid / g.b;
+    // A planta real manda quando é compatível com a tipologia; conjuntos inteiros num só contorno mantêm as medidas do projeto.
+    if (kl > 0.45 && kl < 2.2 && kb > 0.45 && kb < 2.2) { g = { ...g, l: len, b: wid }; c = o.c; }
+    const back: Pt = [-u[0], -u[1]], reach = len / 2 + 4, west = (g.type === 'cathedral' || g.type === 'church' || g.type === 'synagogue') && Math.abs(u[0]) > 0.75, f = (v: Pt) => nearest([c[0] + v[0] * reach, c[1] + v[1] * reach]), dir = west ? (u[0] < 0 ? u : back) : f(u) <= f(back) ? u : back;
+    angle = Math.atan2(dir[1], dir[0]);
+  } else { const r = roads.filter((x) => x.rank >= 2).sort((a, b) => a.d - b.d)[0]; if (r && r.d > 1 && r.d < 200) angle = Math.atan2(r.q[1] - at[1], r.q[0] - at[0]); }
+  const size = Math.max(g.l, g.b) * S, enlarge = size < 13 ? Math.min(4, 13 / size) : 1;
+  if (size * enlarge < 7) { notices.push({ code: 'monumentTooSmall', params: { name } }); return null; }
+  return { id, name, library: true, design: g, at: c, angle, square: null, enlarge };
 }
 /** Edifícios que o monumento substitui: os que o contêm ou cujo miolo cai dentro do seu embasamento. */
 function insideSite(b: Building, site: Site, S: number): boolean {

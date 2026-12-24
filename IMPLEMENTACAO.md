@@ -81,3 +81,40 @@ Há também 3MF e OBJ de cada área; todas as peças por cor dos 3MF são estanq
 ## Licenças
 
 Mapa © OpenStreetMap contributors (ODbL): ao distribuir modelos, mantenha o crédito. Relevo: Terrain Tiles (AWS Open Data / Mapzen). Tiles: OpenFreeMap © OpenMapTiles. Texto da placa: DejaVu Sans Bold (licença livre), convertida por `tools/make-font.py`. manifold-3d: Apache-2.0.
+
+---
+
+# v2.1 (24/12/2026)
+
+As seções acima descrevem a v1.0. Esta cobre o que a v2.1 acrescenta.
+
+## Módulos novos
+
+```
+src/data/catalog.json          1.300 destinos em formato compacto (chunk próprio, sob demanda)
+src/core/catalog.ts            decodificação, busca sem acento, filtros
+src/core/solo.ts               "Só o monumento": escala até caber, plinto, piso, placa
+src/core/surroundings.ts       janelas, platibandas, telhados e tons do entorno
+src/core/monument/dedicated.ts ponto, rumo e projeto dos 3 marcos de Manaus
+src/core/monument/design.ts    destino → projeto determinístico (estilo, medidas, cores)
+src/core/monument/kit.ts       peças comuns: colunas, janelas, cornijas, balaustradas
+src/core/monument/{teatro,ponte,mercado}.ts   modelagem dedicada
+src/core/monument/typologies.ts               geradores das 35 tipologias
+src/ui/CatalogPanel.tsx        lista virtualizada e filtros
+tools/build-catalog.mjs        gera o catálogo; tools/catalog-curation.mjs guarda a curadoria manual
+```
+
+## Decisões
+
+- **Memória do WASM.** Cada subtração carregava o histórico de malhas de origem das anteriores, que dobrava a cada peça de cor e derrubava o WASM. `settled()` (solids.ts) usa `asOriginal()` para zerar esse histórico no acumulado.
+- **Clique.** Cada triângulo de prédio e monumento guarda a estrutura dona (`LayerResult.owner` → `ModelResult.structures`). Movimento de ponteiro conta como arrasto e não seleciona.
+- **"Ver monumento".** Testa ângulos, do mais baixo ao mais alto e pelos dois lados da fachada, e fica no primeiro em que os vizinhos não tapam a frente.
+- **Cores do OSM têm prioridade.** Os tons do entorno só entram em prédios sem cor mapeada; com "Cores dos prédios" desligado, tudo volta a uma cor.
+
+## Recriar o catálogo
+
+`node tools/build-catalog.mjs` (respostas do Wikidata ficam em `.cache/catalog`; `--refresh` baixa de novo). Itens sem coordenada, demolidos, fora do país declarado ou que são cidades são descartados.
+
+## Verificação
+
+`npm test` (154 testes), `node tools/e2e.mjs catalogo solo marcoTeatro marcoPonte marcoMercado …` e `../validacao-stl-v21/validate_v21.py` (trimesh). Números e limitações da v2.1: `validacao-stl-v21/RELATORIO-CLAUDE.md`, fora do repositório.

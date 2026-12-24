@@ -10,7 +10,7 @@ export const OVERPASS_MIRRORS = [
   'https://overpass.private.coffee/api/interpreter',
   'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
 ];
-export interface SourceReport { used: SourceId; detail: string; waterFrom: string; attempts: { source: string; ok: boolean; info: string }[] }
+export interface SourceReport { used: SourceId | 'none'; detail: string; waterFrom: string; attempts: { source: string; ok: boolean; info: string }[] }
 
 const text = (b: Uint8Array) => new TextDecoder().decode(b);
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e)).slice(0, 160);

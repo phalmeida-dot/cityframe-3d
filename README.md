@@ -1,6 +1,6 @@
 # CityFrame 3D
 
-**v2.0 · 24/12/2026** · [Abrir o app](https://phalmeida-dot.github.io/cityframe-3d/)
+**v2.1 · 24/12/2026** · [Abrir o app](https://phalmeida-dot.github.io/cityframe-3d/)
 
 Gera, direto no navegador, arquivos prontos para impressão 3D (**STL** binário, **3MF** multicolor e **OBJ**) de qualquer área turística do planeta, a partir de mapas abertos: relevo real, prédios e monumentos, vias, água, áreas verdes e moldura opcional com placa em alto-relevo.
 
@@ -8,8 +8,19 @@ Gera, direto no navegador, arquivos prontos para impressão 3D (**STL** binário
 - Relevo: Terrain Tiles (Terrarium) da AWS Open Data.
 - Mapa: API do OpenStreetMap, com fallback para espelhos globais da Overpass e para os tiles vetoriais do OpenFreeMap. Inclui `building:part`, telhados, multipolígonos com pátios e linha de costa.
 - Geometria: todos os sólidos são construídos e unidos com `manifold-3d` (WASM). Um controle de qualidade confere estanqueidade, arestas, volume, corpo único, dimensões e mesa, e bloqueia a exportação se algo falhar.
-- Busca mundial (Nominatim) e 8 destinos prontos: Teatro Amazonas, Torre Eiffel, Pão de Açúcar & Cristo, Coliseu, Machu Picchu, Manhattan, Veneza e Santorini.
+- Catálogo com 1.300 destinos em 120 países (Wikidata, CC0), busca mundial (Nominatim) e 8 cenas prontas: Teatro Amazonas, Torre Eiffel, Pão de Açúcar & Cristo, Coliseu, Machu Picchu, Manhattan, Veneza e Santorini.
 - Interface em PT-BR com alternador para inglês.
+
+## Novidades da v2.1
+
+- **Catálogo de 1.300 destinos**: busca sem acento por nome, cidade ou país, filtros por continente, país e tipologia, destaques de Manaus. Carrega sob demanda; escolher um destino já gera o modelo.
+- **Modelagem própria dos marcos de Manaus**, conferida com fotos livres: Teatro Amazonas refeito (escadarias, esplanada, frontão curvo, cúpula), Ponte Rio Negro e Mercado Adolpho Lisboa.
+- **35 tipologias paramétricas** (pontes, templos, castelos, torres, estádios…) para os demais destinos. 65 têm forma, medidas ou cores conferidas à mão; os outros 1.232 usam o modelo da tipologia, com medidas do Wikidata quando existem. O app avisa qual é o caso.
+- **Só o monumento**: a peça isolada, ampliada, sobre base com placa.
+- **Detalhar prédios do entorno** (ligado por padrão): janelas, telhados e tons.
+- **Clique no preview 3D**: seleciona o prédio e leva a câmera até ele; "Ver monumento", "Focar estrutura", "Ver tudo" e Esc.
+
+CLI: `npm run cli -- --dest teatro-amazonas [--solo] [--no-detail-surroundings] --out ../validacao-stl-v21`
 
 ## Novidades da v2.0
 
@@ -36,4 +47,4 @@ Detalhes em [IMPLEMENTACAO.md](IMPLEMENTACAO.md).
 
 ## Créditos
 
-Mapa © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) (ODbL). Relevo: Terrain Tiles, AWS Open Data / Mapzen. Tiles: [OpenFreeMap](https://openfreemap.org) © OpenMapTiles. Texto da placa: DejaVu Sans Bold. Fotos: Wikimedia Commons (créditos exibidos no app). Profundidade: Depth Anything V2 Small via Transformers.js.
+Mapa © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) (ODbL). Relevo: Terrain Tiles, AWS Open Data / Mapzen. Tiles: [OpenFreeMap](https://openfreemap.org) © OpenMapTiles. Texto da placa: DejaVu Sans Bold. Catálogo: Wikidata (CC0), com limites de países do Natural Earth (domínio público). Fotos: Wikimedia Commons (créditos exibidos no app). Profundidade: Depth Anything V2 Small via Transformers.js.

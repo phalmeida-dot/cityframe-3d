@@ -70,7 +70,7 @@ export function write3mf(parts: Part3mf[], title: string): Uint8Array<ArrayBuffe
   file('_rels/.rels', (s) => s.write('<?xml version="1.0" encoding="UTF-8"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Target="/3D/3dmodel.model" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>'));
   file('3D/3dmodel.model', (s) => {
     s.write('<?xml version="1.0" encoding="UTF-8"?>\n<model unit="millimeter" xml:lang="pt-BR" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" xmlns:m="http://schemas.microsoft.com/3dmanufacturing/material/2015/02">');
-    s.write(`<metadata name="Title">${esc(title)}</metadata><metadata name="Application">CityFrame 3D 2.0</metadata><metadata name="Copyright">${esc(ATTR)}</metadata><resources>`);
+    s.write(`<metadata name="Title">${esc(title)}</metadata><metadata name="Application">CityFrame 3D 2.1</metadata><metadata name="Copyright">${esc(ATTR)}</metadata><resources>`);
     colors.forEach((c, i) => s.write(`<m:colorgroup id="${i + 1}"><m:color color="${c}FF"/></m:colorgroup>`));
     let x0 = Infinity, y0 = Infinity, z0 = Infinity;
     parts.forEach((l, k) => {

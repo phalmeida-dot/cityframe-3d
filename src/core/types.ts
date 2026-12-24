@@ -1,3 +1,4 @@
+import type { PlacedDesign } from './monument/dedicated';
 import type { MonumentSpec } from './monument/spec';
 
 export type Pt = [number, number];
@@ -49,7 +50,13 @@ export interface ModelConfig {
   osmColors: boolean;
   /** Troca o volume genérico pelo monumento da biblioteca quando a escala permite. */
   detailed: boolean;
-  /** Forma do frontão do Teatro Amazonas: triangular (padrão pedido) ou curva, como nas fotos. */
+  /** Faixas de andares, janelas, platibandas, telhados e tons variados nos prédios do entorno. */
+  detailSurroundings: boolean;
+  /** Só o monumento, ampliado sobre uma base própria, sem a cidade em volta. */
+  solo: boolean;
+  /** Destino do catálogo cujo monumento entra no modelo. */
+  destination: PlacedDesign | null;
+  /** Forma do frontão do Teatro Amazonas: curva, como nas fotos (padrão), ou triangular. */
   pediment: 'triangular' | 'arched';
   /** Monumento paramétrico (IA ou JSON editado) a inserir na coordenada indicada. */
   monument: { spec: MonumentSpec; lat: number; lon: number; bearing: number } | null;
@@ -59,7 +66,7 @@ export const DEFAULT_CONFIG: ModelConfig = {
   widthMm: 150, depthMm: 150, bedMm: [220, 220], profile: 'fdm04', baseMm: 3,
   exaggeration: 1, buildingScale: 1, relief: true, buildings: true, roads: true, roadStyle: 'raised',
   water: true, green: true, frame: true, frameWidthMm: 8, plaque: true, plaqueText: 'Teatro Amazonas', source: 'auto',
-  osmColors: true, detailed: true, pediment: 'triangular', monument: null,
+  osmColors: true, detailed: true, detailSurroundings: true, solo: false, destination: null, pediment: 'arched', monument: null,
 };
 
 /** Aviso estruturado: a UI/CLI traduz pelo código. */

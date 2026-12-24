@@ -97,8 +97,9 @@ describe('pipeline completo sintético', () => {
     // As peças por cor não se sobrepõem: somadas dão o volume do sólido.
     expect(r.layers.reduce((s, l) => s + l.stats.volumeCm3, 0) / r.stats.volumeCm3).toBeCloseTo(1, 2);
     // Prédios cortados na área útil da moldura.
-    const p = r.layers.find((l) => l.id === 'buildings')!.mesh.positions, lim = c.widthMm / 2 - (c.frame ? c.frameWidthMm : 0);
-    let mx = 0; for (let i = 0; i < p.length; i += 3) mx = Math.max(mx, Math.abs(p[i]));
+    // Com o entorno detalhado os prédios se dividem em várias peças de cor: vale o conjunto delas.
+    const lim = c.widthMm / 2 - (c.frame ? c.frameWidthMm : 0);
+    let mx = 0; for (const { mesh: { positions: p } } of r.layers.filter((l) => l.id === 'buildings')) for (let i = 0; i < p.length; i += 3) mx = Math.max(mx, Math.abs(p[i]));
     expect(mx).toBeLessThanOrEqual(lim + 1e-3);
     expect(mx).toBeGreaterThan(lim - 0.1);
   });

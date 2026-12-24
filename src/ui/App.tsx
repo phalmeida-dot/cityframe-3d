@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { validateConfig } from '../core/config';
+import { projector } from '../core/geo';
 import type { ModelResult } from '../core/pipeline';
 import { PRESETS } from '../core/presets';
 import type { DepthMap, ReliefOptions, ReliefResult } from '../core/relief';
@@ -7,17 +8,20 @@ import { DEFAULT_CONFIG, type ModelConfig, type ProfileId } from '../core/types'
 import { APP_VERSION } from '../version';
 import type { ExportFormat, FromWorker, Target, ToWorker } from '../worker/protocol';
 import AiPanel from './AiPanel';
+import type { CatalogPick } from './CatalogPanel';
 import { translator, type Key, type Lang } from './i18n';
 import { FULL } from './images';
-import { partName } from './labels';
+import { legendName, partName } from './labels';
 import RefPanel, { type PhotoState } from './RefPanel';
 import ReliefPanel from './ReliefPanel';
+import type { View } from './Preview3D';
 import { searchPlaces, type Place } from './search';
 
+const CatalogPanel = lazy(() => import('./CatalogPanel'));
 const MapPanel = lazy(() => import('./MapPanel'));
 const Preview3D = lazy(() => import('./Preview3D'));
 type Side = 'files' | 'photos' | 'relief' | 'ai';
-const NONE = new Set<string>();
+const NONE = new Set<string>(), EMPTY: ModelResult['structures'] = [], WHOLE: View = { target: 'all', n: 0 }, noop = () => undefined;
 type Result = Omit<ModelResult, 'solid'>;
 const MIME: Record<ExportFormat, string> = { stl: 'model/stl', '3mf': 'model/3mf', obj: 'model/obj' };
 const SIZES = [100, 150, 200], BEDS: [number, number][] = [[120, 120], [180, 180], [220, 220], [256, 256], [300, 300], [400, 400]];
@@ -34,7 +38,7 @@ export default function App() {
   const [query, setQuery] = useState(''), [hits, setHits] = useState<Place[] | null>(null), [searchMsg, setSearchMsg] = useState<Key | null>(null);
   const [prog, setProg] = useState<{ stage: string; pct: number; params?: Record<string, string | number> } | null>(null);
   const [result, setResult] = useState<Result | null>(null), [error, setError] = useState<string | null>(null), [exporting, setExporting] = useState<ExportFormat | null>(null);
-  const [hidden, setHidden] = useState<Set<string>>(new Set()), [wire, setWire] = useState(false), [section, setSection] = useState(0), [resetKey, setResetKey] = useState(0), [focus, setFocus] = useState(false);
+  const [hidden, setHidden] = useState<Set<string>>(new Set()), [wire, setWire] = useState(false), [section, setSection] = useState(0), [view, setView] = useState<View>({ target: 'all', n: 0 }), [selected, setSelected] = useState<number | null>(null);
   const [colors, setColors] = useState<Record<string, string>>({}), [photos, setPhotos] = useState<PhotoState>({ list: [], current: null, region: FULL });
   const [relief, setRelief] = useState<Omit<ReliefResult, 'solid'> | null>(null), [reliefBusy, setReliefBusy] = useState(false), [reliefErr, setReliefErr] = useState<string | null>(null);
   const worker = useRef<Worker | null>(null), fileName = useRef('cityframe'), searchId = useRef(0);
@@ -42,6 +46,16 @@ export default function App() {
   const set = <K extends keyof ModelConfig>(k: K, v: ModelConfig[K]) => setCfg((c) => ({ ...c, [k]: v }));
   useEffect(() => { document.documentElement.lang = lang === 'pt' ? 'pt-BR' : 'en'; try { localStorage.setItem('cf-lang', lang); } catch { /* armazenamento bloqueado */ } }, [lang]);
   useEffect(() => () => worker.current?.terminate(), []);
+
+  const look = (target: View['target']) => setView((v) => ({ target, n: v.n + 1 }));
+  /** Clique na prévia: seleciona e vai até a estrutura; no chão ou no céu, só desfaz a seleção. */
+  const pickStructure = (i: number | null) => { setSelected(i); if (i !== null) look(i); };
+  const seeAll = () => { setSelected(null); look('all'); };
+  useEffect(() => {
+    if (tab !== 'model' || !result) return;
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape' && !(e.target instanceof HTMLElement && e.target.matches('input:not([type=checkbox]):not([type=range]), textarea, select'))) seeAll(); };
+    addEventListener('keydown', esc); return () => removeEventListener('keydown', esc);
+  }, [tab, result]);
 
   const errors = useMemo(() => validateConfig(cfg), [cfg]);
   const stale = !!result && JSON.stringify(result.config) !== JSON.stringify(cfg);
@@ -51,7 +65,7 @@ export default function App() {
     const w = new Worker(new URL('../worker/model.worker.ts', import.meta.url), { type: 'module' });
     w.onmessage = ({ data }: MessageEvent<FromWorker>) => {
       if (data.type === 'progress') setProg({ stage: data.stage, pct: data.pct, params: data.params });
-      else if (data.type === 'result') { setResult(data.result); setProg(null); setHidden(new Set()); setSection(0); setFocus(false); setTab('model'); }
+      else if (data.type === 'result') { setResult(data.result); setProg(null); setHidden(new Set()); setSection(0); setSelected(null); look('all'); setTab('model'); }
       else if (data.type === 'relief') { setRelief(data.result); setReliefBusy(false); setTab('relief'); }
       else if (data.type === 'file') {
         const a = document.createElement('a'), url = URL.createObjectURL(new Blob([data.bytes], { type: MIME[data.format] }));
@@ -67,8 +81,9 @@ export default function App() {
   const send = (m: ToWorker) => getWorker().postMessage(m);
   function generate(next: ModelConfig = cfg) {
     if (validateConfig(next).length) return;
+    if (prog) cancel(); // troca de destino no meio de uma geração
     setError(null); setResult(null); setProg({ stage: 'start', pct: 0.01 });
-    fileName.current = slug(next.name);
+    fileName.current = slug(next.name) + (next.solo ? '-monumento' : '');
     send({ type: 'generate', config: next });
   }
   function cancel() { worker.current?.terminate(); worker.current = null; setProg(null); setRelief(null); setReliefBusy(false); if (tab === 'relief') setTab('map'); }
@@ -80,9 +95,17 @@ export default function App() {
   function buildReliefFrom(depth: DepthMap, options: ReliefOptions) { if (!result) fileName.current = slug(cfg.name); setReliefErr(null); setReliefBusy(true); send({ type: 'relief', depth, options }); }
   function insert(monument: ModelConfig['monument']) { const next = { ...cfg, buildings: true, monument }; setCfg(next); setColors({}); generate(next); }
 
-  function choose(p: { name: string; lat: number; lon: number; areaM: number }, extra: Partial<ModelConfig> = {}, id: string | null = null) {
-    setCfg((c) => ({ ...c, exaggeration: 1, buildingScale: 1, monument: null, ...extra, name: p.name, plaqueText: p.name, lat: p.lat, lon: p.lon, areaM: p.areaM }));
-    setPreset(id); setColors({}); setHits(null); setSearchMsg(null); setTab('map');
+  function choose(p: { name: string; lat: number; lon: number; areaM: number }, extra: Partial<ModelConfig> = {}, id: string | null = null): ModelConfig {
+    const next = { ...cfg, exaggeration: 1, buildingScale: 1, monument: null, destination: null, ...extra, name: p.name, plaqueText: p.name, lat: p.lat, lon: p.lon, areaM: p.areaM };
+    setCfg(next); setPreset(id); setColors({}); setHits(null); setSearchMsg(null); setTab('map');
+    return next;
+  }
+  /** Destino do catálogo: preenche lugar e área e já gera, com o monumento detalhado ligado. */
+  function pickDestination({ place, name, areaM }: CatalogPick) { generate(choose({ name, lat: place.lat, lon: place.lon, areaM }, { destination: place, buildings: true, detailed: true })); }
+  /** Mover o centro mantém o destino enquanto ele continuar dentro da área. */
+  function moveTo(lat: number, lon: number) {
+    setCfg((c) => { const d = c.destination, p = d && projector(lat, lon).fwd(d.lon, d.lat); return { ...c, lat, lon, destination: p && Math.max(Math.abs(p[0]), Math.abs(p[1])) < c.areaM / 2 ? d : null }; });
+    setPreset(null);
   }
   async function search(e: FormEvent) {
     e.preventDefault();
@@ -119,6 +142,8 @@ export default function App() {
 
       <main>
         <aside className="controls">
+          <Sec title={t('catalogT')}><Suspense fallback={<p className="hint">{t('catLoading')}</p>}><CatalogPanel t={t} lang={lang} selected={cfg.destination?.id ?? null} onPick={pickDestination} /></Suspense></Sec>
+
           <Sec title={t('place')}>
             <form className="search" onSubmit={search} role="search">
               <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t('search')} aria-label={t('search')} data-testid="search-input" />
@@ -153,8 +178,8 @@ export default function App() {
           </Sec>
 
           <Sec title={t('frameSec')}>
-            <div className="checks">{check('frame')}{check('plaque', !cfg.frame)}</div>
-            <label className="field"><span>{t('plaqueText')}</span><input type="text" maxLength={48} value={cfg.plaqueText} disabled={!cfg.frame || !cfg.plaque} onChange={(e) => set('plaqueText', e.target.value)} /></label>
+            <div className="checks">{check('frame')}{check('plaque', !cfg.frame && !cfg.solo)}</div>
+            <label className="field"><span>{t('plaqueText')}</span><input type="text" maxLength={48} value={cfg.plaqueText} disabled={!(cfg.frame || cfg.solo) || !cfg.plaque} onChange={(e) => set('plaqueText', e.target.value)} /></label>
           </Sec>
 
           <details><summary>{t('advanced')}</summary>
@@ -165,6 +190,10 @@ export default function App() {
           </details>
 
           <div className="action">
+            <div className="modes">
+              <label className="check"><input type="checkbox" checked={cfg.solo} data-testid="solo-monument" onChange={(e) => set('solo', e.target.checked)} />{t('solo')}</label>
+              <label className="check"><input type="checkbox" checked={cfg.detailSurroundings} disabled={cfg.solo || !cfg.buildings} data-testid="detail-surroundings" onChange={(e) => set('detailSurroundings', e.target.checked)} />{t('detailSurroundings')}</label>
+            </div>
             {errors.length > 0 && <p className="bad" role="alert">{errors.map((k) => t(`e_${k}` as Key)).join(' ')}</p>}
             {busy ? <div className="progress" role="status" data-testid="progress">
               <div><span>{t(`s_${prog.stage}` as Key, prog.params)}</span><button onClick={cancel}>{t('cancel')}</button></div>
@@ -181,22 +210,24 @@ export default function App() {
           <div className="view">
             <Suspense fallback={null}>
               <div className="pane" hidden={tab !== 'map'}>
-                <MapPanel lat={cfg.lat} lon={cfg.lon} areaM={cfg.areaM} aspect={(cfg.depthMm - (cfg.frame ? 2 * cfg.frameWidthMm : 0)) / Math.max(1, cfg.widthMm - (cfg.frame ? 2 * cfg.frameWidthMm : 0))} onMove={(lat, lon) => { setCfg((c) => ({ ...c, lat, lon })); setPreset(null); }} />
+                <MapPanel lat={cfg.lat} lon={cfg.lon} areaM={cfg.areaM} aspect={(cfg.depthMm - (cfg.frame ? 2 * cfg.frameWidthMm : 0)) / Math.max(1, cfg.widthMm - (cfg.frame ? 2 * cfg.frameWidthMm : 0))} onMove={moveTo} />
                 <p className="tip">{t('mapHint')}</p>
               </div>
               {tab === 'model' && (result ? <div className="pane">
-                <Preview3D layers={result.layers} colors={colors} focus={focus} hidden={hidden} wireframe={wire} section={section} resetKey={resetKey} fallback={t('noWebgl')} />
+                <Preview3D layers={result.layers} structures={result.structures} colors={colors} view={view} selected={selected} onSelect={pickStructure} hidden={hidden} wireframe={wire} section={section} fallback={t('noWebgl')} />
+                <p className="tip" data-testid="selection">{selected === null ? t('pickHint') : result.structures[selected].name || t('unnamed')}</p>
                 <div className="tools">
                   <div className="legend" role="group" aria-label={t('layers')}>{result.layers.map((l) => (
-                    <button key={l.key} aria-pressed={!hidden.has(l.key)} data-testid={`layer-${l.key}`} onClick={() => setHidden((h) => { const x = new Set(h); if (!x.delete(l.key)) x.add(l.key); return x; })}><i style={{ background: colors[l.key] ?? l.color }} />{partName(l, t)}</button>))}</div>
+                    <button key={l.key} aria-pressed={!hidden.has(l.key)} data-testid={`layer-${l.key}`} onClick={() => setHidden((h) => { const x = new Set(h); if (!x.delete(l.key)) x.add(l.key); return x; })}><i style={{ background: colors[l.key] ?? l.color }} />{legendName(l, t)}</button>))}</div>
                   <div className="row">
                     <label className="check"><input type="checkbox" checked={wire} data-testid="wireframe" onChange={(e) => setWire(e.target.checked)} />{t('wireframe')}</label>
                     <label className="cut">{t('section')}<input type="range" min={0} max={0.98} step={0.01} value={section} data-testid="section" onChange={(e) => setSection(+e.target.value)} /></label>
-                    {s?.monument && <button data-testid="focus" onClick={() => { setFocus(true); setResetKey((k) => k + 1); }}>{t('focus')}</button>}
-                    <button onClick={() => { setFocus(false); setResetKey((k) => k + 1); }}>{t('reset')}</button>
+                    {s?.monument && <button data-testid="focus" onClick={() => { setSelected(null); look(result.structures.findIndex((x) => x.kind === 'monument')); }}>{t('focus')}</button>}
+                    {selected !== null && <button data-testid="focus-structure" onClick={() => look(selected)}>{t('focusStructure')}</button>}
+                    <button data-testid="view-all" title="Esc" onClick={seeAll}>{t('viewAll')}</button>
                   </div>
                 </div></div> : <p className="empty">{busy ? t(`s_${prog.stage}` as Key, prog.params) : t('empty')}</p>)}
-              {tab === 'relief' && relief && <div className="pane"><Preview3D layers={relief.layers} colors={colors} focus={false} hidden={NONE} wireframe={false} section={0} resetKey={0} fallback={t('noWebgl')} /></div>}
+              {tab === 'relief' && relief && <div className="pane"><Preview3D layers={relief.layers} structures={EMPTY} colors={colors} view={WHOLE} selected={null} onSelect={noop} hidden={NONE} wireframe={false} section={0} fallback={t('noWebgl')} /></div>}
             </Suspense>
           </div>
         </section>
@@ -224,13 +255,13 @@ export default function App() {
                 <Row k={t('watertight')} v={t(s.watertight ? 'yes' : 'no')} /><Row k={t('bodies')} v={n(s.components)} />
                 {s.monument && <Row k={t('l_monument')} v={s.monument} />}{s.coloredBuildings > 0 && <Row k={t('colored')} v={n(s.coloredBuildings)} />}
                 <Row k={t('scale')} v={`1 : ${n(s.ratio)}`} />{s.demZoom > 0 && <Row k={t('reliefRange')} v={`${n(s.reliefM[0])} – ${n(s.reliefM[1])} m`} />}
-                {result.config.buildings && <><Row k={t('bCount')} v={t('of', { a: n(s.buildings), b: n(s.buildingsTotal) })} />
+                {result.config.buildings && !result.config.solo && <><Row k={t('bCount')} v={t('of', { a: n(s.buildings), b: n(s.buildingsTotal) })} />
                   <Row k={t('heightsFrom')} v={t('heightsVal', { m: n(s.heightOrigins.height + s.heightOrigins.levels), e: n(s.heightOrigins.estimate) })} /></>}
               </dl>
             </Sec>
             <Sec title={t('data')}>
-              <dl data-testid="sources"><Row k={t('srcMap')} v={result.source.detail} />{result.config.water && <Row k={t('srcWater')} v={result.source.waterFrom} />}
-                <Row k={t('srcDem')} v={s.demZoom ? t('demVal', { z: s.demZoom }) : t(result.config.relief ? 'unavailable' : 'off')} /></dl>
+              {result.config.solo ? <p className="hint">{t('soloData')}</p> : <dl data-testid="sources"><Row k={t('srcMap')} v={result.source.detail} />{result.config.water && <Row k={t('srcWater')} v={result.source.waterFrom} />}
+                <Row k={t('srcDem')} v={s.demZoom ? t('demVal', { z: s.demZoom }) : t(result.config.relief ? 'unavailable' : 'off')} /></dl>}
               {result.source.attempts.some((a) => !a.ok) && <><h3>{t('attempts')}</h3><ul className="plain">{result.source.attempts.filter((a) => !a.ok).map((a, i) => <li key={i}>{a.source}: {a.info}</li>)}</ul></>}
               {result.notices.length > 0 && <><h3>{t('notices')}</h3><ul className="plain" data-testid="notices">{result.notices.map((x, i) => <li key={i}>{t(`n_${x.code}` as Key, x.params)}</li>)}</ul></>}
             </Sec></> : !error && <p className="hint blank">{t('reportEmpty')}</p>}

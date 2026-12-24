@@ -11,6 +11,12 @@ export class Arena {
   dispose() { for (const o of this.items) o.delete(); this.items = []; }
 }
 
+/**
+ * Avalia a operação e descarta o histórico das malhas de origem. Cada booleana soma os históricos dos dois lados:
+ * em `usado = usado + (peça − usado)` ele dobra a cada peça e, com ~20 cores, esgota os 4 GB do WASM.
+ */
+export const settled = (A: Arena, m: Manifold): Manifold => A.keep(m.asOriginal());
+
 export interface Grid { nx: number; ny: number; hw: number; hh: number; z: Float32Array }
 export const gridX = (g: Grid, i: number) => (i === g.nx - 1 ? g.hw : -g.hw + (2 * g.hw * i) / (g.nx - 1));
 export const gridY = (g: Grid, j: number) => (j === g.ny - 1 ? g.hh : -g.hh + (2 * g.hh * j) / (g.ny - 1));

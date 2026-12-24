@@ -7,8 +7,8 @@ mkdirSync(shots, { recursive: true });
 const browser = await chromium.launch({ executablePath: process.env.CHROME ?? '/usr/bin/google-chrome', args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--no-sandbox'] });
 let failed = 0;
 const ok = (n, c, d = '') => { if (!c) failed++; console.log(`${c ? 'ok  ' : 'FALHA'} ${n} ${d}`); };
-async function open(name, viewport, mobile = false) {
-  const ctx = await browser.newContext({ viewport, isMobile: mobile, hasTouch: mobile, acceptDownloads: true });
+async function open(name, viewport, mobile = false, scale = 1) {
+  const ctx = await browser.newContext({ viewport, deviceScaleFactor: scale, isMobile: mobile, hasTouch: mobile, acceptDownloads: true });
   const page = await ctx.newPage(), errors = [];
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
   page.on('pageerror', (e) => errors.push(String(e)));
@@ -18,10 +18,11 @@ async function open(name, viewport, mobile = false) {
   const overflow = async (l) => { const d = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth); ok(`${name}: sem overflow (${l})`, d <= 0, String(d)); };
   return { page, errors, overflow, shot: (s) => page.screenshot({ path: `${shots}/${name}-${s}.png` }), done: async () => { ok(`${name}: 0 erros de console`, !errors.length, errors.slice(0, 4).join(' | ')); await ctx.close(); } };
 }
-async function generate(p, name) {
-  await p.page.getByTestId('generate').click();
+async function generate(p, name) { await p.page.getByTestId('generate').click(); await ready(p, name); }
+async function ready(p, name) {
+  await p.page.getByTestId('progress').waitFor({ timeout: 3000 }).catch(() => {}); // sem isto valeria o resultado anterior
   await p.page.getByTestId('gate').or(p.page.getByTestId('error')).waitFor({ timeout: 100000 });
-  ok(`${name}: gerou e aprovou`, /Aprovada|Approved/.test(await p.page.getByTestId('gate').textContent({ timeout: 1000 }).catch(() => '')), (await p.page.getByTestId('stats').innerText().catch(() => p.page.getByTestId('error').innerText())).replace(/\s+/g, ' ').slice(0, 260));
+  ok(`${name}: gerou e aprovou`, /Aprovada|Approved/.test(await p.page.getByTestId('gate').textContent({ timeout: 15000 }).catch(() => '')), (await p.page.getByTestId('stats').innerText().catch(() => p.page.getByTestId('error').innerText())).replace(/\s+/g, ' ').slice(0, 260));
   await p.page.waitForTimeout(1500);
 }
 const preset = (id, exports = false) => async () => {
@@ -40,10 +41,17 @@ const preset = (id, exports = false) => async () => {
   }
   await p.done();
 };
+/** Marco de Manaus pelo destaque do catálogo, com "Ver monumento"; a captura é só da cena, em 2×. */
+const marco = (key, file) => async () => {
+  const p = await open(key, { width: 1600, height: 1000 }, false, 2), { page } = p;
+  await page.getByTestId(`featured-${key}`).click(); await ready(p, key);
+  await page.getByTestId('focus').click(); await page.waitForTimeout(2500);
+  await page.getByTestId('preview').screenshot({ path: `${shots}/${file}.png` }); await p.done();
+};
 const S = {
   async interface() {
     const p = await open('desktop', { width: 1440, height: 900 });
-    ok('versão visível', (await p.page.getByTestId('app-version').innerText()) === 'v2.0 · 24/12/2026');
+    ok('versão visível', (await p.page.getByTestId('app-version').innerText()) === 'v2.1 · 24/12/2026');
     await p.page.waitForTimeout(5000); await p.shot('mapa'); await p.overflow('mapa');
     await p.page.getByTestId('search-input').fill('Machu Picchu'); await p.page.getByTestId('search-button').click();
     await p.page.getByTestId('search-results').waitFor({ timeout: 15000 });
@@ -79,11 +87,44 @@ const S = {
     const p = await open('perto', { width: 1440, height: 900 });
     await p.page.locator('input[type=range]').first().fill('200'); await generate(p, 'perto'); await p.shot('teatro'); await p.done();
   },
+  // v2.1: catálogo, busca, filtros, clique × arrasto, foco e os toggles.
+  async catalogo() {
+    const p = await open('v21', { width: 1440, height: 940 }), { page } = p, id = (x) => page.getByTestId(x);
+    await id('catalog').waitFor();
+    const total = +(await id('catalog-count').innerText()).replace(/\D/g, ''); ok('catálogo: 1.000+ destinos', total >= 1000, String(total));
+    const dom = await id('catalog-item').count(); ok('catálogo: lista virtualizada', dom > 5 && dom < 40, `${dom} linhas no DOM`);
+    ok('toggles no estado inicial', !(await id('solo-monument').isChecked()) && (await id('detail-surroundings').isChecked()));
+    await id('catalog-search').fill('sao paulo'); await page.waitForTimeout(300); ok('busca sem acento', /São Paulo/.test(await id('catalog-item').first().innerText()), (await id('catalog-count').innerText()));
+    await id('catalog-search').fill(''); await id('catalog-continent').selectOption('AF'); await id('catalog-country').selectOption('EG'); await id('catalog-type').selectOption('t:pyramid'); await page.waitForTimeout(300);
+    const row = await id('catalog-item').first().innerText(); ok('filtros por continente, país e tipologia', /Egito · Pirâmide/.test(row), row.replace('\n', ' · '));
+    await id('catalog-continent').selectOption(''); await id('catalog-type').selectOption(''); await page.waitForTimeout(200);
+    await id('featured-teatro-amazonas').click(); await ready(p, 'teatro');
+    ok('escolher destino já gera', /Teatro Amazonas/.test(await id('stats').innerText()));
+    await p.overflow('catálogo'); await page.screenshot({ path: `${shots}/v21-desktop-ui.png` }); await page.screenshot({ path: `${shots}/v21-teatro-entorno.png` });
+    // Arrastar gira sem selecionar; clicar seleciona e aproxima.
+    const r = await id('preview').boundingBox(), hint = await id('selection').innerText(), cx = r.x + r.width / 2, cy = r.y + r.height / 2;
+    await page.mouse.move(cx, cy); await page.mouse.down(); await page.mouse.move(cx + 60, cy + 10, { steps: 6 }); await page.mouse.up(); await page.waitForTimeout(300);
+    ok('arrasto não seleciona', (await id('selection').innerText()) === hint && !(await id('focus-structure').count())); await id('view-all').click(); await page.waitForTimeout(1100);
+    let hit = false;
+    for (const [fx, fy] of [[0.72, 0.42], [0.76, 0.5], [0.7, 0.36], [0.3, 0.4], [0.8, 0.6], [0.25, 0.6]]) { const before = await id('preview').screenshot(); await page.mouse.click(r.x + r.width * fx, r.y + r.height * fy); await page.waitForTimeout(1400); if (await id('focus-structure').count()) { hit = !before.equals(await id('preview').screenshot()) && !/Teatro/.test(await id('selection').innerText()); if (hit) break; await page.keyboard.press('Escape'); await page.waitForTimeout(1100); } }
+    ok('clique num prédio seleciona e aproxima', hit, await id('selection').innerText()); await page.screenshot({ path: `${shots}/v21-foco-estrutura.png` });
+    await page.keyboard.press('Escape'); await page.waitForTimeout(1100); ok('Esc volta ao geral', !(await id('focus-structure').count()));
+    await p.done();
+  },
+  async solo() {
+    const p = await open('v21solo', { width: 1440, height: 940 }), { page } = p, id = (x) => page.getByTestId(x);
+    await id('catalog').waitFor(); await id('solo-monument').check(); await generate(p, 'teatro solo'); await page.screenshot({ path: `${shots}/v21-teatro-solo.png` });
+    for (const f of ['stl', '3mf']) { const [d] = await Promise.all([page.waitForEvent('download', { timeout: 30000 }), id(`export-${f}`).click()]); ok(`solo: exportou ${f}`, d.suggestedFilename() === `teatro-amazonas-monumento.${f}`, d.suggestedFilename()); }
+    await id('catalog-search').fill('taj mahal'); await id('catalog-item').first().click(); await ready(p, 'taj solo'); await page.screenshot({ path: `${shots}/v21-solo-taj.png` });
+    await id('preset-veneza').click(); ok('solo sem destino explica o que falta', /catálogo/.test(await page.locator('.action [role=alert]').innerText()) && (await id('generate').isDisabled()));
+    await p.done();
+  },
+  marcoTeatro: marco('teatro-amazonas', 'v21-teatro-amazonas'), marcoPonte: marco('ponte-rio-negro', 'v21-ponte-rio-negro'), marcoMercado: marco('mercado-adolpho-lisboa', 'v21-mercado-adolpho-lisboa'),
   // Teatro detalhado + fotos do Commons + paleta: capturas pedidas na entrega v2.
   async v2() {
     const p = await open('v2', { width: 1600, height: 950 }), { page } = p;
     await page.getByTestId('preset-teatro-amazonas').click(); await generate(p, 'v2');
-    ok('v2: peças do monumento na legenda', (await page.locator('[data-testid^="layer-monument:"]').count()) === 8);
+    ok('v2: peças do monumento na legenda', (await page.locator('[data-testid^="layer-monument:"]').count()) >= 12);
     ok('v2: calçamento em duas cores', (await page.locator('[data-testid^="layer-paving:"]').count()) === 2);
     ok('v2: link externo do Google Earth', /^https:\/\/earth\.google\.com\/web\/@-3\.13/.test(await page.getByTestId('earth-link').getAttribute('href')));
     await page.getByTestId('side-photos').click();
