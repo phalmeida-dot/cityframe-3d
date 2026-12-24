@@ -12,7 +12,7 @@ export type Floor = 'stone' | 'water' | 'lawn' | 'sand' | 'waves';
 export interface Design {
   type: Typology; style: string; /** Número de elementos: torres, arcos, andares, minaretes… conforme a tipologia. */ n: number;
   h: number; l: number; b: number; seed: number; palette: DesignPalette; floor: Floor;
-  /** Modelagem dedicada de um marco, em vez do gerador da tipologia. */ dedicated?: 'teatro' | 'ponte' | 'mercado';
+  /** Modelagem dedicada de um marco, em vez do gerador da tipologia. */ dedicated?: 'teatro' | 'ponte' | 'mercado' | 'masp' | 'bandeiras' | 'obelisco';
   /** Medidas, estilo ou cores conferidos à mão; os demais seguem a tipologia e a região. */ curated: boolean;
 }
 export interface DesignInput { qid: string; type: Typology; name: string; country: string; continent: string; material: string; heightM: number; lengthM: number; spanM: number }
@@ -52,6 +52,7 @@ type Tweak = Partial<Omit<Design, 'palette' | 'seed' | 'curated'>> & { palette?:
 /** Curadoria dos mais conhecidos: estilo, medidas e cores próprios; o que não consta segue a tipologia. */
 const CURATED: Record<string, Tweak> = {
   Q1434444: { dedicated: 'teatro', floor: 'waves', h: 46, l: 124, b: 62 }, Q205516: { dedicated: 'ponte', floor: 'water', h: 185, l: 640, b: 36 }, Q9294997: { dedicated: 'mercado', floor: 'stone', h: 22, l: 104, b: 76 },
+  Q82941: { dedicated: 'masp', floor: 'stone', h: 22.6, l: 92, b: 52 }, Q2916105: { dedicated: 'bandeiras', floor: 'stone', h: 13.2, l: 62, b: 22 }, Q2914792: { dedicated: 'obelisco', floor: 'stone', h: 72, l: 48, b: 48 },
   Q10343970: { style: 'balustrade', n: 2, h: 17, l: 26, b: 36, palette: { wall: '#e8b64a', trim: '#f7f1e2', roof: '#9a4a36' } }, Q10300854: { style: 'baroque', n: 1, h: 34, l: 46, b: 19, palette: { wall: '#c9bfae', trim: '#f1ebdd', roof: '#7f4a3a', dome: '#8f979b' } }, Q18482308: { style: 'plain', n: 2, h: 30, l: 52, b: 22, palette: { wall: '#ecdfc0', trim: '#fbf7ec', roof: '#9c4b37' } },
   Q641527: { style: 'weave', h: 40, l: 246, b: 206, palette: { metal: '#f3f1ea', wall: '#dedbd2', roof: '#efede6', accent: '#e08a2c', trim: '#f0c544' } }, Q56693912: { style: 'straight', n: 9, h: 42, l: 7, b: 7, floor: 'lawn', palette: { metal: '#8f989d', stone: '#8c7a5e', trim: '#b9a27c', roof: '#5a6a55' } }, Q102698637: { style: 'clock', n: 1, h: 17, l: 74, b: 58, floor: 'water', palette: { wall: '#e5c565', trim: '#f6efdd', roof: '#a5523a' } },
   Q10343996: { style: 'balustrade', n: 2, h: 20, l: 34, b: 42, palette: { wall: '#e7d3a1', trim: '#faf5e8', roof: '#99503c' } }, Q9603252: { style: 'plain', n: 3, h: 21, l: 20, b: 40, palette: { wall: '#d2a878', trim: '#efe2c8', roof: '#8c4634' } }, Q45810254: { style: 'square', n: 0, h: 22, palette: { wall: '#d2a878', trim: '#efe2c8' } }, Q56650138: { style: 'plain', n: 2, h: 15, l: 40, b: 58, palette: { wall: '#e9c25c', trim: '#fbf6e9', roof: '#9b4d39' } }, Q16489612: { style: 'temple', n: 2, h: 18, l: 34, b: 44, palette: { wall: '#e2b9a0', trim: '#f8f1e4' } }, Q10351374: { style: 'steel', h: 22, l: 160, b: 11, palette: { metal: '#7d8a90', stone: '#9b7560' } }, Q24278937: { style: 'balustrade', n: 2, h: 16, l: 36, b: 40, palette: { wall: '#d99a5c', trim: '#f4e8d0' } }, Q56350983: { style: 'pyramid', h: 11, l: 2.6, b: 2.6, palette: { wall: '#d8cbb2', trim: '#f3ecdc' } }, Q116921020: { style: 'modern', h: 18, l: 60, b: 70 },

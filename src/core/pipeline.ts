@@ -19,6 +19,7 @@ import { buildSolo } from './solo';
 import { facade, FACADE_MIN, pickRoof, terrace, townPalette } from './surroundings';
 import { textSection } from './text';
 import { LAYER_COLORS, PROFILES, type Building, type LayerId, type MapFeatures, type ModelConfig, type Notice, type Platform, type Poly, type Progress, type Pt, type Tags } from './types';
+const MANAUS_DEDICATED = new Set(['teatro', 'ponte', 'mercado']);
 
 export interface MeshStats { vertices: number; triangles: number; volumeCm3: number; sizeMm: number[]; watertight: boolean; components: number; boundaryEdges: number; nonManifoldEdges: number; misorientedEdges: number }
 /** `key` identifica a peça (ex.: "monument:dome"); `part` é a parte do monumento/calçamento ou wall/roof nos prédios coloridos. */
@@ -517,7 +518,7 @@ export function planMonument(cfg: ModelConfig, feats: MapFeatures, proj: ReturnT
     else return { id: 'custom', name: spec.name, library: false, spec, at, angle: bearing(deg), square: null };
   }
   if (!cfg.detailed || !cfg.buildings) return null;
-  const chosen = cfg.destination && !cfg.destination.design.dedicated ? placeInCity(cfg, feats, proj, S, inside, notices) : null;
+  const chosen = cfg.destination && !MANAUS_DEDICATED.has(cfg.destination.design.dedicated ?? '') ? placeInCity(cfg, feats, proj, S, inside, notices) : null;
   if (chosen) return chosen;
   for (const e of LIBRARY) {
     const lm = LANDMARKS.find((l) => l.id === e.id)!, at = proj.fwd(lm.lon, lm.lat);

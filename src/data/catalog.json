@@ -763,7 +763,7 @@
 ["museu-guggenheim-bilbao","Q179199","Museu Guggenheim Bilbao","Guggenheim Museum Bilbao","Bilbau","Bilbao",34,18,43.26883,-2.934099,0,0,0,0],
 ["museu-de-arte-moderna","Q188740","Museu de Arte Moderna","Museum of Modern Art","Manhattan","",110,18,40.761667,-73.9775,0,0,0,0],
 ["museus-vaticanos","Q182955","Museus Vaticanos","Vatican Museums","Vaticano","Vatican City",113,18,41.906389,12.454444,0,0,0,0],
-["museu-de-arte-de-sao-paulo","Q82941","Museu de Arte de São Paulo","São Paulo Museum of Art","São Paulo","",17,18,-23.561111,-46.655833,0,0,0,0],
+["museu-de-arte-de-sao-paulo","Q82941","Museu de Arte de São Paulo (MASP)","São Paulo Museum of Art (MASP)","São Paulo","",17,18,-23.561111,-46.655833,0,0,0,0],
 ["museu-terras-da-biblia","Q126130","Museu Terras da Bíblia","Bible Lands Museum","Jerusalém","Jerusalem",49,18,31.774955,35.202476,0,0,0,0],
 ["museu-egipcio","Q201219","Museu Egípcio","Egyptian Museum","Cairo","",32,18,30.047778,31.233333,0,0,0,0],
 ["yad-vashem","Q156591","Yad Vashem","","Jerusalém","Jerusalem",49,18,31.774424,35.177248,0,0,0,0],
@@ -1416,4 +1416,6 @@
 ["pyramid-of-khentkaus-i","Q838479","Pyramid of Khentkaus I","","Gizé","Giza",32,22,29.973292,31.135361,18.5,44,0,6],
 ["basilica-de-santo-agostinho","Q1015167","Basílica de Santo Agostinho","Saint Augustin Basilica","Annaba","",30,5,36.881944,7.744722,0,0,0,0],
 ["catedral-metropolitana-de-montevideu","Q1050600","Catedral Metropolitana de Montevidéu","Metropolitan Basilica Cathedral of the Immaculate Conception and San Felipe and Santiago","Montevidéu","Montevideo",111,5,-34.907,-56.204111,0,0,0,0],
-["pyramid-of-djedkare-isesi","Q1232134","Pyramid of Djedkare-Isesi","","Saqqara","",32,22,29.85111,31.22083,52.5,79,0,6]]}
+["pyramid-of-djedkare-isesi","Q1232134","Pyramid of Djedkare-Isesi","","Saqqara","",32,22,29.85111,31.22083,52.5,79,0,6],
+["monumento-as-bandeiras","Q2916105","Monumento às Bandeiras (Ibirapuera)","Monument to the Bandeiras (Ibirapuera)","São Paulo","",17,28,-23.58,-46.6607,11,44,0,9],
+["obelisco-do-ibirapuera","Q2914792","Obelisco do Ibirapuera","Ibirapuera Obelisk","São Paulo","",17,19,-23.584722,-46.654722,72,0,0,5]]}
