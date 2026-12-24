@@ -156,3 +156,43 @@ footer { display: flex; flex-wrap: wrap; gap: 3px 18px; padding: 6px 16px; font-
   .action { bottom: 0; z-index: 2; margin-bottom: 0; }
   button { min-height: 38px; } .seg button { min-height: 36px; }
 }
+
+/* ---- v2.1 app (PWA / Android / tablet e celular) ---- */
+html { -webkit-text-size-adjust: 100%; }
+header { background: #11161f; padding-top: calc(10px + env(safe-area-inset-top, 0px)); padding-left: calc(16px + env(safe-area-inset-left, 0px)); padding-right: calc(16px + env(safe-area-inset-right, 0px)); }
+footer { padding-bottom: calc(6px + env(safe-area-inset-bottom, 0px)); }
+.controls, .report, .rows, .hits, .thumbs, .legend { -webkit-overflow-scrolling: touch; }
+@media (pointer: coarse) {
+  button, .upload, summary, .check { min-height: 40px; }
+  .check { padding: 2px 0; }
+  .rows button { min-height: 0; }
+  input[type=search], input[type=text], input[type=number], input[type=password], select { min-height: 40px; font-size: 16px; }
+  input[type=range] { min-height: 32px; }
+}
+@media (max-width: 1100px) and (min-width: 761px) {
+  main { grid-template-columns: 320px minmax(0, 1fr); }
+  .stage { height: min(640px, 72dvh); min-height: 420px; }
+  .report { padding-bottom: 20px; }
+}
+@media (max-width: 1100px) and (orientation: landscape) and (min-width: 900px) {
+  .stage { height: calc(100dvh - 110px); min-height: 420px; }
+}
+@media (max-width: 760px) {
+  header { padding-top: calc(9px + env(safe-area-inset-top, 0px)); padding-left: calc(12px + env(safe-area-inset-left, 0px)); padding-right: calc(12px + env(safe-area-inset-right, 0px)); }
+  .controls, .report { padding-left: calc(12px + env(safe-area-inset-left, 0px)); padding-right: calc(12px + env(safe-area-inset-right, 0px)); }
+  .stage { height: min(62vh, 560px); min-height: 340px; }
+  .tabs { padding: 0 6px; overflow-x: auto; }
+  .tabs button { padding: 10px 10px 8px; }
+  .where { font-size: 11px; }
+  .tools { padding: 8px 10px; }
+  .legend { max-height: 120px; }
+  .action { padding-left: calc(12px + env(safe-area-inset-left, 0px)); padding-right: calc(12px + env(safe-area-inset-right, 0px)); padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px)); margin-left: calc(-12px - env(safe-area-inset-left, 0px)); margin-right: calc(-12px - env(safe-area-inset-right, 0px)); }
+  .side { margin-left: calc(-12px - env(safe-area-inset-left, 0px)); margin-right: calc(-12px - env(safe-area-inset-right, 0px)); padding-left: calc(12px + env(safe-area-inset-left, 0px)); padding-right: calc(12px + env(safe-area-inset-right, 0px)); }
+  .side button { padding: 7px 3px; font-size: 13px; }
+  .exports { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .exports button { padding: 9px 3px; }
+  .filters { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 520px) { .where { display: none; } }
+@media (max-width: 380px) { .two, .checks { grid-template-columns: minmax(0, 1fr); } .presets { grid-template-columns: minmax(0, 1fr); } }
+@media (display-mode: standalone) { body { overscroll-behavior-y: none; } }

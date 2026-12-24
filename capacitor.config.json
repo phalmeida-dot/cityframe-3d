@@ -1,0 +1,10 @@
+{
+  "appId": "com.raphaelalmeida.cityframe3d",
+  "appName": "CityFrame 3D",
+  "webDir": "dist",
+  "backgroundColor": "#11161f",
+  "android": {
+    "backgroundColor": "#11161f",
+    "allowMixedContent": false
+  }
+}

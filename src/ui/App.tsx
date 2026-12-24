@@ -12,6 +12,7 @@ import type { CatalogPick } from './CatalogPanel';
 import { translator, type Key, type Lang } from './i18n';
 import { FULL } from './images';
 import { legendName, partName } from './labels';
+import { saveExport } from './saveFile';
 import RefPanel, { type PhotoState } from './RefPanel';
 import ReliefPanel from './ReliefPanel';
 import type { View } from './Preview3D';
@@ -68,10 +69,8 @@ export default function App() {
       else if (data.type === 'result') { setResult(data.result); setProg(null); setHidden(new Set()); setSection(0); setSelected(null); look('all'); setTab('model'); }
       else if (data.type === 'relief') { setRelief(data.result); setReliefBusy(false); setTab('relief'); }
       else if (data.type === 'file') {
-        const a = document.createElement('a'), url = URL.createObjectURL(new Blob([data.bytes], { type: MIME[data.format] }));
-        a.href = url; a.download = `${fileName.current}${data.target === 'relief' ? '-relevo' : ''}.${data.format}`; a.click();
-        setTimeout(() => URL.revokeObjectURL(url), 30000);
-        setExporting(null);
+        const name = `${fileName.current}${data.target === 'relief' ? '-relevo' : ''}.${data.format}`;
+        saveExport(data.bytes, name, MIME[data.format]).catch(() => undefined).finally(() => setExporting(null));
       } else if (data.during === 'relief' || data.target === 'relief') { setReliefErr(data.message); setReliefBusy(false); setExporting(null); }
       else { setError(data.message); setProg(null); setExporting(null); setSide('files'); }
     };
