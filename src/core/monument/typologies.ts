@@ -224,7 +224,8 @@ const skyscraper: Gen = (k) => {
     k.add('wall', k.box(-a - k.d, a + k.d, -b - k.d, b + k.d, z1 - Math.max(k.mr, T * 0.012), z1 + EPS));
   };
   if (k.st === 'setback') { const n = k.n; let z = 0; for (let i = 0; i < n; i++) { const f = 1 - 0.62 * (i / n) ** 1.1, z1 = T * 0.86 * (1 - (1 - (i + 1) / n) ** 1.5); box(hx * f, hy * f, z, z1); z = z1; } k.spire('metal', 0, 0, z, hx * 0.3, T * 0.09); k.top(0, 0, T * 0.95, T * 0.09, 'metal'); return; }
-  if (k.st === 'slab') { box(hx, hy, 0, T); k.add('metal', k.box(-hx * 0.5, hx * 0.4, -hy * 0.5, hy * 0.5, T - EPS, T * 1.025)); if (k.r() > 0.4) k.top(hx * 0.2, 0, T * 1.025, T * 0.12, 'metal'); return; }
+  if (k.st === 'slab') { box(hx, hy, 0, T); // v2.2: lajes de pavimento em relevo entre os montantes
+    const nf = Math.min(40, Math.floor(T / Math.max(k.z(3.6), 4 * k.mr))); for (let i = 1; i < nf; i++) { const zz = (T * i) / nf; k.add('wall', k.box(-hx - k.d * 0.6, hx + k.d * 0.6, -hy - k.d * 0.6, hy + k.d * 0.6, zz - k.mr * 0.5, zz + k.mr * 0.5)); } k.add('metal', k.box(-hx * 0.5, hx * 0.4, -hy * 0.5, hy * 0.5, T - EPS, T * 1.025)); if (k.r() > 0.4) k.top(hx * 0.2, 0, T * 1.025, T * 0.12, 'metal'); return; }
   // Torres afiladas e torcidas: pavimentos em vidro com lajes salientes que giram com a altura.
   const n = Math.min(60, Math.floor(T / step)), tw = k.st === 'twist' ? k.r(60, 100) : 0, e = Math.max(k.mr, step * 0.35), round = k.st === 'round', prof = (t: number) => k.st === 'twist' ? 1 - 0.18 * t : round ? 0.86 + 0.16 * Math.sin(Math.PI * Math.min(1, t * 1.05)) - 0.35 * t ** 3 : 1 - 0.68 * t ** 1.4;
   const cs = k.poly(round ? k.ngon(hx, hy, 40) : k.rectPts(hx, hy));
@@ -254,6 +255,10 @@ const obelisk: Gen = (k) => {
   const zb = T * 0.105, ph = T * 0.1; k.add('wall', k.box(-r * 1.4, r * 1.4, -r * 1.4, r * 1.4, zb - EPS, zb + ph)); k.cornice(k.poly(k.rectPts(r * 1.4, r * 1.4)), zb + ph + EPS, k.z(0.5), k.m(0.3)); for (const n of DIRS) k.add('gold', k.onWall(k.rect(0, zb + ph * 0.25, r * 1.7, ph * 0.45), [n[0] * r * 1.4, n[1] * r * 1.4], n, -EPS, k.d * 0.8));
   const z0 = zb + ph; if (k.st === 'column') { k.add('wall', k.lathe(0, 0, [[r * 1.25, z0 - EPS], [r * 1.2, z0 + T * 0.02], [r, z0 + T * 0.03], [r * 0.86, T * 0.78]])); const nf = Math.min(5, Math.floor((T * 0.5) / (5 * k.mr))); for (let i = 1; i <= nf; i++) { const z = z0 + ((T * 0.78 - z0) * i) / (nf + 1); k.add('trim', k.cyl(0, 0, z, z + k.mr, r * 0.96 + k.d)); } k.add('trim', k.lathe(0, 0, [[r * 0.86, T * 0.77], [r * 1.5, T * 0.81], [r * 1.5, T * 0.83]])); k.person(0, 0, T * 0.83 - EPS, Math.max(T * 0.17, 9 * k.mf), k.r() > 0.5 ? 'sword' : 'stand', 'gold'); return; }
   const a = r * 0.68, zt = T * 0.93; k.add('wall', k.hull([...k.rectPts(r, r).map((p): P3 => [p[0], p[1], z0 - EPS]), ...k.rectPts(a, a).map((p): P3 => [p[0], p[1], zt])])); k.spire('gold', 0, 0, zt, a, T * 0.07);
+  // v2.2: nervuras verticais nas faces e faixas horizontais em relevo, como nos obeliscos revestidos.
+  const rr = (zz: number) => r + ((a - r) * (zz - z0)) / (zt - z0), rib = Math.max(k.mf * 1.1, k.m(0.18)), out = Math.max(k.d * 0.7, k.mr * 0.6);
+  for (const n of DIRS) for (const t of [-0.5, 0, 0.5]) { const pts: P3[] = []; for (const zz of [z0, zt]) { const h = rr(zz); for (const s of [-1, 1]) for (const q of [-EPS, out]) { const tt = t * h + s * rib / 2; pts.push(n[0] ? [n[0] * (h + q), tt, zz] : [tt, n[1] * (h + q), zz]); } } k.add('trim', k.hull(pts)); }
+  for (const f of [0.2, 0.45, 0.7]) { const zz = z0 + (zt - z0) * f, h = rr(zz) + out * 0.5, bh = Math.max(k.mr * 1.2, (zt - z0) * 0.025); k.add('trim', k.box(-h, h, -h, h, zz, zz + bh)); }
 };
 
 // ---------- Religião ----------
