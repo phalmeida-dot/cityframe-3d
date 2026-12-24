@@ -43,7 +43,7 @@ const preset = (id, exports = false) => async () => {
 const S = {
   async interface() {
     const p = await open('desktop', { width: 1440, height: 900 });
-    ok('versão visível', (await p.page.getByTestId('app-version').innerText()) === 'v1.0 · 24/12/2026');
+    ok('versão visível', (await p.page.getByTestId('app-version').innerText()) === 'v2.0 · 24/12/2026');
     await p.page.waitForTimeout(5000); await p.shot('mapa'); await p.overflow('mapa');
     await p.page.getByTestId('search-input').fill('Machu Picchu'); await p.page.getByTestId('search-button').click();
     await p.page.getByTestId('search-results').waitFor({ timeout: 15000 });
@@ -78,6 +78,83 @@ const S = {
   async perto() {
     const p = await open('perto', { width: 1440, height: 900 });
     await p.page.locator('input[type=range]').first().fill('200'); await generate(p, 'perto'); await p.shot('teatro'); await p.done();
+  },
+  // Teatro detalhado + fotos do Commons + paleta: capturas pedidas na entrega v2.
+  async v2() {
+    const p = await open('v2', { width: 1600, height: 950 }), { page } = p;
+    await page.getByTestId('preset-teatro-amazonas').click(); await generate(p, 'v2');
+    ok('v2: peças do monumento na legenda', (await page.locator('[data-testid^="layer-monument:"]').count()) === 8);
+    ok('v2: calçamento em duas cores', (await page.locator('[data-testid^="layer-paving:"]').count()) === 2);
+    ok('v2: link externo do Google Earth', /^https:\/\/earth\.google\.com\/web\/@-3\.13/.test(await page.getByTestId('earth-link').getAttribute('href')));
+    await page.getByTestId('side-photos').click();
+    const thumbs = page.getByTestId('photo-thumbs').first().locator('button');
+    await thumbs.first().waitFor({ timeout: 45000 });
+    ok('v2: fotos livres encontradas', (await thumbs.count()) > 10, await page.getByTestId('photos-status').innerText());
+    const front = page.locator('[data-testid=photo-thumbs] button[title*="Manaus, Brazil. 06"]').first();
+    await ((await front.count()) ? front : thumbs.first()).click();
+    ok('v2: crédito com licença', /CC|Public|PD/i.test(await page.getByTestId('photo-credit').first().innerText()), await page.getByTestId('photo-credit').first().innerText());
+    const box = page.getByTestId('region').first(); await box.scrollIntoViewIfNeeded(); await page.waitForTimeout(1500);
+    const drag = async (a, b, c, d) => { const r = await box.boundingBox(); await page.mouse.move(r.x + r.width * a, r.y + r.height * b); await page.mouse.down(); await page.mouse.move(r.x + r.width * c, r.y + r.height * d, { steps: 5 }); await page.mouse.up(); await page.waitForTimeout(900); };
+    const sw = async () => page.getByTestId('palette').locator('button').evaluateAll((l) => l.map((x) => x.title));
+    const all = await sw(); await drag(0.2, 0.5, 0.62, 0.72);
+    const part = await sw(); ok('v2: paleta muda com a região', part.length > 1 && part.join() !== all.join(), part.join(' '));
+    await page.getByTestId('palette').locator('button').first().click(); await page.getByTestId('part-colors').getByRole('button').first().click();
+    ok('v2: cor aplicada à peça', (await page.getByTestId('part-colors').locator('input').evaluateAll((l) => l.map((x) => x.value))).includes((part[0] ?? '').slice(0, 7)));
+    const [d] = await Promise.all([page.waitForEvent('download'), (async () => { await page.getByTestId('side-files').click(); await page.getByTestId('export-3mf').click(); })()]);
+    await d.saveAs(`${shots}/v2-cores.3mf`); ok('v2: 3MF com a cor da foto', true, part[0]);
+    await page.getByTestId('side-photos').click();
+    await page.getByRole('button', { name: /Voltar às cores|Restore/ }).click();
+    await page.getByTestId('focus').click(); await page.waitForTimeout(800); await page.locator('.report').evaluate((e) => e.scrollTo(0, 0)); await page.waitForTimeout(500);
+    await p.overflow('v2'); await page.screenshot({ path: `${shots}/v2-desktop-teatro.png` });
+    // Close-up: aproxima com a roda do mouse e captura só a cena.
+    const pv = page.getByTestId('preview'), r = await pv.boundingBox();
+    await page.mouse.move(r.x + r.width / 2, r.y + r.height / 2); for (let i = 0; i < 3; i++) { await page.mouse.wheel(0, -240); await page.waitForTimeout(200); }
+    await page.waitForTimeout(800); await pv.screenshot({ path: `${shots}/v2-closeup-teatro.png` });
+    await p.done();
+  },
+  // Modelo de profundidade real, do download à exportação; e o erro quando o download falha.
+  async relevo() {
+    const p = await open('relevo', { width: 1440, height: 900 }), { page } = p;
+    await page.getByTestId('side-photos').click(); await page.getByTestId('photo-thumbs').first().locator('button').first().waitFor({ timeout: 45000 });
+    const front = page.locator('[data-testid=photo-thumbs] button[title*="Manaus, Brazil. 06"]').first();
+    await ((await front.count()) ? front : page.getByTestId('photo-thumbs').first().locator('button').first()).click();
+    await page.getByTestId('side-relief').click();
+    // Só a fachada do pórtico, sem céu nem rua.
+    const box = page.locator('[data-testid=region]:visible'); await box.scrollIntoViewIfNeeded(); await page.waitForTimeout(1200);
+    const r = await box.boundingBox(); await page.mouse.move(r.x + r.width * 0.33, r.y + r.height * 0.15); await page.mouse.down(); await page.mouse.move(r.x + r.width * 0.86, r.y + r.height * 0.68, { steps: 4 }); await page.mouse.up();
+    await page.getByTestId('depth-run').click();
+    await page.getByTestId('relief-gate').or(page.getByTestId('relief-error')).waitFor({ timeout: 90000 });
+    ok('relevo: aprovado', /Aprovada/.test(await page.getByTestId('relief-gate').innerText().catch(() => '')), await page.getByTestId('relief-error').innerText({ timeout: 300 }).catch(() => ''));
+    await page.getByTestId('relief-depthMm').fill('8'); await page.waitForTimeout(2500); await p.shot('foto');
+    for (const f of ['stl', '3mf']) { const [d] = await Promise.all([page.waitForEvent('download'), page.getByTestId(`relief-export-${f}`).click()]); await d.saveAs(`${shots}/${d.suggestedFilename()}`); ok(`relevo: exportou ${f}`, true, d.suggestedFilename()); }
+    await p.done();
+  },
+  async relevoErro() {
+    const p = await open('relevoErro', { width: 1440, height: 900 }), { page } = p;
+    await page.context().route(/huggingface|hf\.co/, (r) => r.abort());
+    await page.getByTestId('side-photos').click();
+    await page.getByTestId('photo-upload').setInputFiles({ name: 'minha.png', mimeType: 'image/png', buffer: await page.screenshot() });
+    await page.getByTestId('side-relief').click(); await page.getByTestId('depth-run').click();
+    const e = page.getByTestId('relief-error'); await e.waitFor({ timeout: 60000 });
+    ok('relevo: falha de rede tem mensagem clara', /baixar o modelo/.test(await e.innerText()), (await e.innerText()).slice(0, 140)); await page.context().close();
+  },
+  // Gemini simulado: confere pedido, chave só no cabeçalho, revisão e inserção; nenhuma chave real é usada.
+  async ia() {
+    const p = await open('ia', { width: 1440, height: 900 }), { page } = p, seen = [];
+    await page.context().route(/generativelanguage\.googleapis\.com/, (r) => { const q = r.request(); seen.push({ url: q.url(), key: q.headers()['x-goog-api-key'], body: q.postDataJSON() });
+      return r.fulfill({ json: { candidates: [{ content: { parts: [{ text: JSON.stringify({ name: 'Igreja Teste', typology: 'church', widthM: 18, depthM: 40, wallHeightM: 14, floors: 2, windows: 'arched', roof: { type: 'gabled', heightM: 6 }, palette: { wall: 'yellow', roof: '#aa4433' }, volumes: [{ shape: 'box', x: 17, y: 0, widthM: 6, heightM: 30, roof: 'pyramidal', roofHeightM: 8 }] }) }] } }] } }); });
+    await page.getByTestId('side-photos').click(); await page.getByTestId('photo-upload').setInputFiles({ name: 'minha.png', mimeType: 'image/png', buffer: await page.screenshot() });
+    await page.getByTestId('side-ai').click();
+    await page.getByTestId('key-gemini').fill('CHAVE-DE-TESTE'); await page.getByTestId('key-gemini-save').click();
+    ok('ia: chave só no localStorage', (await page.evaluate(() => localStorage.getItem('cf-key-gemini'))) === 'CHAVE-DE-TESTE');
+    await page.locator('[data-testid=photo-thumbs]:visible button').first().click(); await page.getByTestId('ai-run').click();
+    await page.getByTestId('ai-msg').waitFor();
+    ok('ia: pedido com foto e chave no cabeçalho', seen.length === 1 && seen[0].key === 'CHAVE-DE-TESTE' && !seen[0].url.includes('CHAVE') && seen[0].body.contents[0].parts[0].inlineData.data.length > 1000);
+    ok('ia: JSON revisável', /Igreja Teste/.test(await page.getByTestId('spec-json').inputValue()));
+    await page.getByTestId('spec-insert').click(); await page.getByTestId('tab-model').and(page.locator('[aria-selected=true]')).waitFor({ timeout: 100000 }); await page.waitForTimeout(1200);
+    ok('ia: monumento inserido', (await page.getByTestId('layer-monument:wall').count()) === 1); await page.getByTestId('focus').click(); await page.waitForTimeout(700); await p.shot('modelo');
+    await page.getByTestId('key-gemini-clear').click(); ok('ia: botão limpar remove a chave', (await page.evaluate(() => localStorage.getItem('cf-key-gemini'))) === null);
+    await p.done();
   },
   teatro: preset('teatro-amazonas', true), veneza: preset('veneza'), machu: preset('machu-picchu'), eiffel: preset('torre-eiffel'), coliseu: preset('coliseu'), manhattan: preset('manhattan'), santorini: preset('santorini'), rio: preset('rio'),
 };

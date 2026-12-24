@@ -1,6 +1,5 @@
 import { strToU8, Zip, ZipDeflate } from 'fflate';
 import { type Mesh, type QualityGate } from './quality';
-import { LAYER_COLORS, type LayerId } from './types';
 
 const ATTR = 'Map data (c) OpenStreetMap contributors, ODbL. Terrain: AWS Open Data Terrain Tiles (Mapzen). OpenFreeMap.';
 
@@ -49,8 +48,14 @@ export function writeObj(m: Mesh, name = 'CityFrame3D'): Uint8Array<ArrayBuffer>
 }
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
-/** 3MF multicolor: um objeto por camada, reunidos num objeto-pai com components para manter o alinhamento. */
-export function write3mf(layers: { id: LayerId; mesh: Mesh; name?: string }[], title: string): Uint8Array<ArrayBuffer> {
+export interface Part3mf { mesh: Mesh; color: string; name: string }
+/**
+ * 3MF multicolor: um <object> fechado e um <item> por peça, todos com a mesma transformação.
+ * Cada cor é um <m:colorgroup> próprio porque o OrcaSlicer guarda só uma cor por grupo e lê a cor do objeto
+ * do item (não a dos components); o Bambu Studio usa pid + pindex. Os dois juntam os itens num objeto multipeça.
+ * O PrusaSlicer ignora cores do 3MF: recebe nome e extrusor pelo Slic3r_PE_model.config.
+ */
+export function write3mf(parts: Part3mf[], title: string): Uint8Array<ArrayBuffer> {
   const chunks: Uint8Array[] = [];
   const zip = new Zip((err, d) => { if (err) throw err; chunks.push(d); });
   const file = (name: string, fn: (s: TextSink) => void) => {
@@ -59,17 +64,18 @@ export function write3mf(layers: { id: LayerId; mesh: Mesh; name?: string }[], t
     const s = new TextSink((b) => e.push(b));
     fn(s); s.flush(); e.push(new Uint8Array(0), true);
   };
-  file('[Content_Types].xml', (s) => s.write('<?xml version="1.0" encoding="UTF-8"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/></Types>'));
+  const colors = [...new Set(parts.map((p) => p.color.toUpperCase()))], ext = (p: Part3mf) => colors.indexOf(p.color.toUpperCase()) + 1;
+  const objId = (k: number) => colors.length + 1 + k;
+  file('[Content_Types].xml', (s) => s.write('<?xml version="1.0" encoding="UTF-8"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/><Default Extension="config" ContentType="text/xml"/></Types>'));
   file('_rels/.rels', (s) => s.write('<?xml version="1.0" encoding="UTF-8"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Target="/3D/3dmodel.model" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>'));
   file('3D/3dmodel.model', (s) => {
-    s.write('<?xml version="1.0" encoding="UTF-8"?>\n<model unit="millimeter" xml:lang="pt-BR" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">');
-    s.write(`<metadata name="Title">${esc(title)}</metadata><metadata name="Application">CityFrame 3D 1.0</metadata><metadata name="Copyright">${esc(ATTR)}</metadata><resources><basematerials id="1">`);
-    for (const l of layers) s.write(`<base name="${esc(l.name ?? l.id)}" displaycolor="${LAYER_COLORS[l.id].toUpperCase()}FF"/>`);
-    s.write('</basematerials>');
+    s.write('<?xml version="1.0" encoding="UTF-8"?>\n<model unit="millimeter" xml:lang="pt-BR" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" xmlns:m="http://schemas.microsoft.com/3dmanufacturing/material/2015/02">');
+    s.write(`<metadata name="Title">${esc(title)}</metadata><metadata name="Application">CityFrame 3D 2.0</metadata><metadata name="Copyright">${esc(ATTR)}</metadata><resources>`);
+    colors.forEach((c, i) => s.write(`<m:colorgroup id="${i + 1}"><m:color color="${c}FF"/></m:colorgroup>`));
     let x0 = Infinity, y0 = Infinity, z0 = Infinity;
-    layers.forEach((l, k) => {
+    parts.forEach((l, k) => {
       const p = l.mesh.positions, t = l.mesh.indices;
-      s.write(`<object id="${k + 2}" type="model" pid="1" pindex="${k}" name="${esc(l.name ?? l.id)}"><mesh><vertices>`);
+      s.write(`<object id="${objId(k)}" type="model" pid="${ext(l)}" pindex="0" name="${esc(l.name)}"><mesh><vertices>`);
       for (let i = 0; i < p.length; i += 3) {
         x0 = Math.min(x0, p[i]); y0 = Math.min(y0, p[i + 1]); z0 = Math.min(z0, p[i + 2]);
         s.write(`<vertex x="${num(p[i])}" y="${num(p[i + 1])}" z="${num(p[i + 2])}"/>`);
@@ -78,9 +84,13 @@ export function write3mf(layers: { id: LayerId; mesh: Mesh; name?: string }[], t
       for (let i = 0; i < t.length; i += 3) s.write(`<triangle v1="${t[i]}" v2="${t[i + 1]}" v3="${t[i + 2]}"/>`);
       s.write('</triangles></mesh></object>');
     });
-    const root = layers.length + 2;
-    s.write(`<object id="${root}" type="model" name="${esc(title)}"><components>${layers.map((_, k) => `<component objectid="${k + 2}"/>`).join('')}</components></object></resources>`);
-    s.write(`<build><item objectid="${root}" transform="1 0 0 0 1 0 0 0 1 ${num(-x0)} ${num(-y0)} ${num(-z0)}"/></build></model>`);
+    s.write(`</resources><build>${parts.map((_, k) => `<item objectid="${objId(k)}" transform="1 0 0 0 1 0 0 0 1 ${num(-x0)} ${num(-y0)} ${num(-z0)}"/>`).join('')}</build></model>`);
+  });
+  file('Metadata/Slic3r_PE_model.config', (s) => {
+    s.write('<?xml version="1.0" encoding="UTF-8"?>\n<config>');
+    parts.forEach((p, k) => s.write(`<object id="${objId(k)}" instances_count="1"><metadata type="object" key="name" value="${esc(p.name)}"/><metadata type="object" key="extruder" value="${ext(p)}"/>`
+      + `<volume firstid="0" lastid="${p.mesh.indices.length / 3 - 1}"><metadata type="volume" key="name" value="${esc(p.name)}"/></volume></object>`));
+    s.write('</config>');
   });
   zip.end();
   return concat(chunks);

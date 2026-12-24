@@ -11,7 +11,7 @@ export function nodePlatform(cacheDir: string | null): Platform {
     async fetchBytes(url, o = {}) {
       const file = cacheDir && o.cacheDays ? join(cacheDir, createHash('sha1').update(url + (o.body ?? '')).digest('hex')) : null;
       if (file && existsSync(file) && Date.now() - statSync(file).mtimeMs < o.cacheDays! * 864e5) return new Uint8Array(readFileSync(file));
-      const headers: Record<string, string> = { 'User-Agent': 'CityFrame3D/1.0' };
+      const headers: Record<string, string> = { 'User-Agent': 'CityFrame3D/2.0' };
       if (o.body) headers['Content-Type'] = 'application/x-www-form-urlencoded';
       const r = await fetch(url, { method: o.method ?? 'GET', body: o.body, headers, signal: AbortSignal.timeout(o.timeoutMs ?? 30000) });
       if (!r.ok) throw new HttpError(r.status, `HTTP ${r.status}`);

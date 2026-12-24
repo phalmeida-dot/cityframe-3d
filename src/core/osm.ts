@@ -151,6 +151,7 @@ export function extractFeatures(osm: OsmData, proj: Projector, hw: number, hh: n
     if (isWater(t)) { f.water.push(...polys); if (incomplete) f.waterIncomplete = true; return; }
     if (!polys.length) return;
     const part = t['building:part'];
+    if (t.name && (t.place === 'square' || t.leisure === 'park' || t.highway === 'pedestrian')) (f.squares ??= []).push({ name: t.name, polys });
     if (part && part !== 'no') { parts.push({ id, polys, tags: t }); return; }
     if (isBuilding(t)) { outlines.push({ id, polys, tags: t, parts: [] }); return; }
     if (t.man_made === 'bridge' || t.man_made === 'pier') { f.roadAreas.push(...polys); return; }

@@ -1,7 +1,11 @@
 import type { CrossSection, Manifold } from 'manifold-3d';
+import { buildingColors, reduceColors } from './colors';
 import { bboxAround, clipToRect, interiorPoint, pointInPoly, polyArea, projector, ringBounds } from './geo';
 import { buildingHeight, structureHeight, type HeightOrigin } from './heights';
 import { cristoSolid, enrichBuilding, LANDMARKS, towerSolid } from './landmarks';
+import { buildMonument, wavePaving, type BuiltMonument } from './monument/build';
+import { LIBRARY } from './monument/library';
+import type { MonumentSpec } from './monument/spec';
 import { qualityGate, type Mesh, type MeshReport, type QualityGate } from './quality';
 import { orientedBox, roofSolid, taper } from './roofs';
 import { Arena, finalize, gridX, gridY, gridZ, heightfield, section, strokes, tidy, toPolys, type Grid, type Solid, type Wasm } from './solids';
@@ -9,18 +13,19 @@ import { loadFeatures, type SourceReport } from './sources';
 import { validateConfig } from './config';
 import { loadDem } from './terrarium';
 import { textSection } from './text';
-import { PROFILES, type Building, type LayerId, type MapFeatures, type ModelConfig, type Notice, type Platform, type Poly, type Progress, type Pt, type Tags } from './types';
+import { LAYER_COLORS, PROFILES, type Building, type LayerId, type MapFeatures, type ModelConfig, type Notice, type Platform, type Poly, type Progress, type Pt, type Tags } from './types';
 
 export interface MeshStats { vertices: number; triangles: number; volumeCm3: number; sizeMm: number[]; watertight: boolean; components: number; boundaryEdges: number; nonManifoldEdges: number; misorientedEdges: number }
-export interface LayerResult { id: LayerId; mesh: Mesh; stats: MeshStats; gate: QualityGate }
+/** `key` identifica a peça (ex.: "monument:dome"); `part` é a parte do monumento/calçamento ou wall/roof nos prédios coloridos. */
+export interface LayerResult { id: LayerId; key: string; color: string; part?: string; mesh: Mesh; stats: MeshStats; gate: QualityGate }
 export interface ModelStats extends MeshStats {
   scale: number; ratio: number; reliefM: [number, number]; reliefMm: number; demZoom: number;
   buildings: number; buildingsTotal: number; discarded: number; heightOrigins: Record<HeightOrigin, number>; heightsMm: [number, number];
-  roads: number; waterCm2: number; repairs: number; ms: number;
+  coloredBuildings: number; monument: string | null; roads: number; waterCm2: number; repairs: number; ms: number;
 }
 export interface ModelResult { config: ModelConfig; solid: Mesh; layers: LayerResult[]; stats: ModelStats; gate: QualityGate; layersGate: QualityGate; source: SourceReport; notices: Notice[] }
 
-const statsOf = (r: MeshReport): MeshStats => ({
+export const statsOf = (r: MeshReport): MeshStats => ({
   vertices: r.vertices, triangles: r.triangles, volumeCm3: r.volumeMm3 / 1000, sizeMm: r.size, watertight: r.watertight, components: r.components.length,
   boundaryEdges: r.boundaryEdges, nonManifoldEdges: r.nonManifoldEdges, misorientedEdges: r.misorientedEdges,
 });
@@ -78,13 +83,26 @@ export function buildModel(w: Wasm, cfg: ModelConfig, feats: MapFeatures, dem: {
       roads = A.keep(clean.intersect(rect));
       s.delete(); areas.delete();
     }
+    // ---------- Monumento detalhado: posição, orientação e praça ----------
+    const site = planMonument(cfg, feats, proj, S, hw, hh, notices);
+    let paving = A.keep(new w.CrossSection([]));
+    if (site && cfg.roads && site.square) {
+      // As ruas que contornam a praça ficam; os caminhos dentro dela dão lugar ao calçamento.
+      const streets = A.keep(strokes(w, usedRoads.filter((r) => r.rank >= 3).map((r) => ({ pts: r.pts.map(([x, y]): Pt => [x * S, y * S]), width: Math.max(r.widthM * S, strokeMin) }))));
+      const sq = A.keep(A.keep(section(w, clip(site.square))).subtract(A.keep(streets.add(water))));
+      paving = A.keep(A.keep(tidy(sq, d2, 0.02)).intersect(rect));
+      roads = A.keep(A.keep(tidy(A.keep(roads.subtract(paving)), d2, 0.02)).intersect(rect));
+      if (!paving.isEmpty()) roads = A.keep(roads.subtract(paving));
+    }
     const groove = cfg.roadStyle === 'groove';
     const waterGrow = A.keep(water.offset(0.06, 'Miter', 2));
     let green = A.keep(new w.CrossSection([]));
     if (cfg.green && feats.green.length) {
       let g = A.keep(A.keep(section(w, clip(feats.green))).subtract(waterGrow));
       if (groove) g = A.keep(g.subtract(A.keep(roads.offset(0.06, 'Miter', 2))));
+      if (!paving.isEmpty()) g = A.keep(g.subtract(paving));
       green = A.keep(A.keep(tidy(g, d2, 0.03)).intersect(rect));
+      if (!paving.isEmpty()) green = A.keep(green.subtract(paving));
       if (hasWater) green = A.keep(green.subtract(waterGrow));
     }
 
@@ -135,10 +153,14 @@ export function buildModel(w: Wasm, cfg: ModelConfig, feats: MapFeatures, dem: {
     }
     const roadSolid = roads.isEmpty() ? null : drape(roads, roadOff);
     const greenSolid = green.isEmpty() ? null : drape(green, gRise);
+    // Relevo raso bicolor: ondas escuras um degrau acima do fundo claro.
+    const waves = paving.isEmpty() ? null : A.keep(wavePaving(w, paving, S, minFeature));
+    const pavingLight = paving.isEmpty() ? null : drape(paving, gRise), pavingDark = !waves || waves.isEmpty() ? null : drape(waves, gRise + Math.max(0.15, minRelief * 0.5));
 
     // ---------- Prédios e monumentos ----------
     progress('buildings', 0.56);
-    const bs: Manifold[] = [], origins: Record<HeightOrigin, number> = { height: 0, levels: 0, estimate: 0 };
+    const bs: Manifold[] = [], tint: (string | null)[] = [], origins: Record<HeightOrigin, number> = { height: 0, levels: 0, estimate: 0 };
+    let built: { m: BuiltMonument; spec: MonumentSpec; parts: { key: string; solid: Manifold }[] } | null = null, colored = 0;
     let used = 0, discarded = 0, hMin = Infinity, hMax = 0, total = 0;
     const footing = low + 0.6, zFloor = 0.3;
     const groundUnder = (polys: Poly[]) => {
@@ -171,7 +193,7 @@ export function buildModel(w: Wasm, cfg: ModelConfig, feats: MapFeatures, dem: {
       if (c.isEmpty() || c.area() < 0.01) { c.delete(); return null; }
       return c;
     };
-    const addSolid = (polys: Poly[], z0: number, z1: number, roofMm: number, tags: Tags, tall: boolean): boolean => {
+    const addSolid = (polys: Poly[], z0: number, z1: number, roofMm: number, tags: Tags, tall: boolean, paint: { wall: string | null; roof: string | null } = NO_PAINT): boolean => {
       const cs = footprint(polys, tall);
       if (!cs) return false;
       const shape = tags['roof:shape'] ?? 'flat';
@@ -185,22 +207,51 @@ export function buildModel(w: Wasm, cfg: ModelConfig, feats: MapFeatures, dem: {
         }
         if (roofs.length) { const u = w.Manifold.union(roofs); roof = u.translate(0, 0, z1 - roofMm); u.delete(); roofs.forEach((r) => r.delete()); }
       }
+      // Telhado plano com cor própria vira uma laje fina no topo, para existir como peça de filamento.
+      const cap = !roof && paint.roof && paint.roof !== paint.wall ? Math.min((z1 - z0) * 0.5, Math.max(0.4, minRelief)) : 0;
       const wallTop = roof ? z1 - roofMm : z1;
       const wall = cs.extrude(Math.max(0.05, wallTop - z0 + (roof ? 0.002 : 0)));
-      bs.push(A.keep(wall.translate(0, 0, z0)));
-      if (roof) bs.push(A.keep(roof));
+      bs.push(A.keep(wall.translate(0, 0, z0))); tint[bs.length - 1] = paint.wall && `wall:${paint.wall}`;
+      if (cap) { const c = cs.extrude(cap); roof = c.translate(0, 0, z1 - cap); c.delete(); }
+      if (roof) { bs.push(A.keep(roof)); tint[bs.length - 1] = (paint.roof ?? paint.wall) && `${paint.roof ? 'roof' : 'wall'}:${paint.roof ?? paint.wall}`; }
       wall.delete(); cs.delete();
       return true;
     };
 
+    const V = S * cfg.buildingScale;
+    if (site) {
+      const { spec, at, angle } = site, c = Math.cos(angle), s = Math.sin(angle), O: Pt = [at[0] * S, at[1] * S], world = ([x, y]: Pt): Pt => [O[0] + x * c - y * s, O[1] + x * s + y * c];
+      const opts = { sx: S, sz: V, minFeature, minRelief };
+      // Primeira passada só para conhecer a planta com escada; a segunda usa as cotas reais do terreno sob ela.
+      const probe = buildMonument(w, spec, { ...opts, podiumMm: Math.max(0.3, spec.podium.heightM * V), belowMm: 5 });
+      probe.parts.forEach((p) => p.solid.delete());
+      const q = probe.box, corners = ([[q.x0, q.y0], [q.x1, q.y0], [q.x1, q.y1], [q.x0, q.y1]] as Pt[]).map(world), g = groundUnder([[corners]]);
+      const door = groundUnder([[([[q.x1 - 1, -1], [q.x1, -1], [q.x1, 1], [q.x1 - 1, 1]] as Pt[]).map(world)]]);
+      const rise = Math.max(gRise, roadOff), floor = Math.max(g.max + rise + 0.2, door.max + rise + spec.podium.heightM * V);
+      const m = buildMonument(w, spec, { ...opts, podiumMm: floor - door.max - rise, belowMm: floor - Math.max(zFloor, g.min - footing) });
+      const lim = w.Manifold.cube([2 * hw - 0.02, 2 * hh - 0.02, 2000], true), cutIt = corners.some(([x, y]) => Math.abs(x) > hw - 0.02 || Math.abs(y) > hh - 0.02);
+      const parts = m.parts.map((p) => {
+        const r = p.solid.rotate([0, 0, (angle * 180) / Math.PI]), t = r.translate(O[0], O[1], floor);
+        p.solid.delete(); r.delete();
+        if (!cutIt) return { key: p.key as string, solid: A.keep(t) };
+        const k = t.intersect(lim); t.delete();
+        return { key: p.key as string, solid: A.keep(k) };
+      }).filter((p) => !p.solid.isEmpty());
+      lim.delete();
+      built = { m, spec, parts };
+      hMax = Math.max(hMax, (spec.wallHeightM + (spec.dome ? spec.dome.drumHeightM + spec.dome.heightM + spec.dome.lanternHeightM : spec.roof.heightM)) * V);
+      if (cutIt) notices.push({ code: 'monumentCut', params: { name: spec.name } });
+      notices.push({ code: site.library ? 'monumentDetailed' : 'monumentAi', params: { name: spec.name } });
+      site.ring = corners;
+    }
     if (cfg.buildings) {
-      const V = S * cfg.buildingScale;
-      const list = clipBuildings(feats.buildings, hw / S, hh / S);
+      const list = clipBuildings(feats.buildings, hw / S, hh / S).filter((b) => !site || !insideSite(b, site, S));
       total = list.length;
       const seen = new Set<string>();
       for (const lm of LANDMARKS) {
         const at = proj.fwd(lm.lon, lm.lat);
         if (Math.abs(at[0]) * S > hw || Math.abs(at[1]) * S > hh) continue;
+        if (site?.id === lm.id) { seen.add(lm.id); continue; }
         if (list.some((b) => enrichBuilding(b, at, lm.id))) { seen.add(lm.id); notices.push({ code: 'landmark', params: { name: lm.name } }); }
         if (lm.id === 'cristo') {
           const s = Math.max(V, 8 / 38);
@@ -227,7 +278,19 @@ export function buildModel(w: Wasm, cfg: ModelConfig, feats: MapFeatures, dem: {
 
       const supports = list.some((b) => b.tags.min_height || b.tags['building:min_level'])
         ? list.map((b) => ({ b, h: buildingHeight(b.tags, area(b.polys), b.id), box: ringBounds(b.polys[0][0]) })) : [];
+      // Cores do OSM, reduzidas a poucos filamentos.
+      const areaOf = new Map<string, number>(), note = (c: string | null, a: number) => { if (c) areaOf.set(c, (areaOf.get(c) ?? 0) + a); };
+      if (cfg.osmColors) for (const b of list) for (const p of b.parts.length ? b.parts : [b]) { const c = buildingColors(p.tags, b.tags), a = area(p.polys); note(c.wall, a); note(c.roof, a); }
+      const merged = reduceColors(areaOf, 6, LAYER_COLORS.buildings), own = (c: string | null) => { const m = c && merged.get(c); return m && m !== LAYER_COLORS.buildings ? m : null; };
+      const paintOf = (t: Tags, parent?: Tags) => {
+        if (!cfg.osmColors) return NO_PAINT;
+        const c = buildingColors(t, parent);
+        // Telhado que coincide com a cor padrão, sobre parede colorida, ainda precisa ser separado.
+        return { wall: own(c.wall), roof: c.roof ? own(c.roof) ?? (own(c.wall) ? LAYER_COLORS.buildings : null) : null };
+      };
       for (const b of list) {
+        const paint = paintOf(b.tags);
+        if (paint.wall || paint.roof || b.parts.some((p) => { const c = paintOf(p.tags, b.tags); return c.wall || c.roof; })) colored++;
         const outline = mm(b.polys), a = area(b.polys), width = 2 * orientedBox(b.polys[0][0]).hs;
         const g = groundUnder(outline), z0 = Math.max(zFloor, g.min - footing), H = buildingHeight(b.tags, a, b.id, width, local);
         const zTop = (h: number) => Math.max(g.med + h * V, g.max + Math.max(0.3, minRelief * 0.75));
@@ -253,19 +316,21 @@ export function buildModel(w: Wasm, cfg: ModelConfig, feats: MapFeatures, dem: {
             if (carried) base = Math.max(z0, zTop(h.min) - 0.05);
             else if (tower) continue; // plataformas largas da torre já estão no perfil
           }
-          if (addSolid(mm(p.polys), base, zTop(h.top), h.roof * V, p.tags, h.top > 12)) { ok = true; hMax = Math.max(hMax, h.top * V); hMin = Math.min(hMin, h.top * V); origins[h.origin]++; }
+          if (addSolid(mm(p.polys), base, zTop(h.top), h.roof * V, p.tags, h.top > 12, paintOf(p.tags, b.tags))) { ok = true; hMax = Math.max(hMax, h.top * V); hMin = Math.min(hMin, h.top * V); origins[h.origin]++; }
         }
         // building:part substitui o contorno; o que as partes não cobrem só permanece se for relevante, e baixo.
         if (!tower && (!parts.length || partArea < a * 0.6)) {
           let h = H;
           if (parts.length) { const lowest = Math.min(...parts.map((q) => q.h.top)); h = { ...H, top: Math.min(H.top, Math.max(3, lowest)), roof: 0 }; }
           const base = H.min > 0 && supports.some((o) => o.b !== b && buildingUnder(o, b, H.min)) ? Math.max(z0, zTop(H.min) - 0.05) : z0;
-          if (addSolid(outline, base, zTop(h.top), h.roof * V, b.tags, h.top > 12)) { ok = true; hMax = Math.max(hMax, h.top * V); hMin = Math.min(hMin, h.top * V); origins[H.origin]++; }
+          if (addSolid(outline, base, zTop(h.top), h.roof * V, b.tags, h.top > 12, paint)) { ok = true; hMax = Math.max(hMax, h.top * V); hMin = Math.min(hMin, h.top * V); origins[H.origin]++; }
         } else if (tower) { origins[H.origin]++; hMax = Math.max(hMax, H.top * V); }
         if (ok) used++; else discarded++;
       }
       for (const s of feats.structures) {
-        const c: Pt = [s.at[0] * S, s.at[1] * S], h = structureHeight(s.tags), type = s.tags.man_made ?? '';
+        const c: Pt = [s.at[0] * S, s.at[1] * S], h = structureHeight(s.tags);
+        if (site?.ring && pointInPoly(c[0], c[1], [site.ring])) continue;
+        const type = s.tags.man_made ?? '';
         if (seen.has('cristo-solid') && /cristo|christ/i.test(s.tags.name ?? '')) continue;
         const r = Math.max(minFeature * 0.75, Math.min(h * 0.12, type === 'storage_tank' ? 8 : 4) * S);
         if (Math.abs(c[0]) > hw - r || Math.abs(c[1]) > hh - r || h * V < 0.3) continue;
@@ -286,7 +351,8 @@ export function buildModel(w: Wasm, cfg: ModelConfig, feats: MapFeatures, dem: {
       }
     }
     const city = bs.length ? A.keep(w.Manifold.union(bs)) : null;
-    for (const m of [ground, roadSolid, greenSolid, city]) m?.status(); // avalia uma vez; sem isso o CSG adiado é refeito em cada uso
+    const monu = built ? A.keep(w.Manifold.union(built.parts.map((p) => p.solid))) : null;
+    for (const m of [ground, roadSolid, greenSolid, pavingLight, pavingDark, city, monu]) m?.status(); // avalia uma vez; sem isso o CSG adiado é refeito em cada uso
 
     // ---------- Moldura e placa ----------
     let frame: Manifold | null = null, letters: Manifold | null = null;
@@ -309,7 +375,7 @@ export function buildModel(w: Wasm, cfg: ModelConfig, feats: MapFeatures, dem: {
 
     // ---------- Sólido único ----------
     progress('union', 0.68);
-    const present = [ground, roadSolid, greenSolid, city, frame, letters].filter((x): x is Manifold => !!x);
+    const present = [ground, roadSolid, greenSolid, pavingLight, pavingDark, city, monu, frame, letters].filter((x): x is Manifold => !!x);
     const all = w.Manifold.union(present);
     if (all.status() !== 'NoError') throw new Error(`MANIFOLD_${all.status()}`);
     const bounds = { hw: cfg.widthMm / 2, hh: cfg.depthMm / 2 };
@@ -323,24 +389,33 @@ export function buildModel(w: Wasm, cfg: ModelConfig, feats: MapFeatures, dem: {
     let taken: Manifold | null = null;
     // Borda mais larga que a peça: com laterais coincidentes sobrariam lascas de cor na parede do terreno.
     const under = A.keep(A.keep(heightfield(w, grid, -deep, 0.3)).simplify(0.01));
-    const piece = (id: LayerId, src: Manifold | null, thin: boolean) => {
+    const piece = (id: LayerId, src: Manifold | null, thin: boolean, part?: string, color = LAYER_COLORS[id]) => {
       if (!src) return;
       let p = thin ? A.keep(src.subtract(under)) : src;
       if (taken) p = A.keep(p.subtract(taken));
       if (p.isEmpty() || p.volume() < 0.02) return;
       const s = finalize(w, A.keep(p.simplify(0.001)).translate(0, 0, 0), false, bounds);
       if (!s.report.triangles) return;
-      layers.push(layerResult(id, s));
+      layers.push(layerResult(id, s, color, part));
       taken = taken ? A.keep(taken.add(p)) : p;
     };
     piece('text', letters, false);
     piece('frame', frame, false);
-    piece('buildings', city, false);
+    if (built) for (const p of built.parts) piece('monument', p.solid, false, p.key, built.spec.palette[p.key as keyof MonumentSpec['palette']]);
+    // Telhados antes das paredes: na zona de contato vale a cor do telhado.
+    const groups = new Map<string, Manifold[]>();
+    bs.forEach((m, i) => { const k = tint[i]; if (k) groups.set(k, [...(groups.get(k) ?? []), m]); });
+    for (const k of [...groups.keys()].sort()) piece('buildings', A.keep(w.Manifold.union(groups.get(k)!)), false, k.slice(0, 4), k.slice(5));
+    const plain = bs.filter((_, i) => !tint[i]);
+    piece('buildings', groups.size ? (plain.length ? A.keep(w.Manifold.union(plain)) : null) : city, false);
     piece('roads', roadSolid, true);
+    const pal = built?.spec.palette;
+    piece('paving', pavingDark, true, 'pavingDark', pal?.pavingDark);
+    piece('paving', pavingLight, true, 'pavingLight', pal?.pavingLight);
     if (hasWater) piece('water', drape(water, -wDepth), true);
     piece('green', greenSolid, true);
     piece('terrain', ground, false);
-    const layersGate: QualityGate = { ok: layers.every((l) => l.gate.ok), checks: layers.flatMap((l) => l.gate.checks.map((c) => ({ ...c, id: `${l.id}:${c.id}` }))) };
+    const layersGate: QualityGate = { ok: layers.every((l) => l.gate.ok), checks: layers.flatMap((l) => l.gate.checks.map((c) => ({ ...c, id: `${l.key}:${c.id}` }))) };
 
     progress('done', 1);
     return {
@@ -348,14 +423,17 @@ export function buildModel(w: Wasm, cfg: ModelConfig, feats: MapFeatures, dem: {
       stats: {
         ...statsOf(solid.report), scale: S, ratio: Math.round(1000 / S), reliefM: [h0, h1], reliefMm, demZoom: dem?.zoom ?? 0,
         buildings: used, buildingsTotal: total, discarded, heightOrigins: origins, heightsMm: [Number.isFinite(hMin) ? hMin : 0, hMax],
-        roads: usedRoads.length, waterCm2: water.area() / 100, repairs: solid.repairs, ms: Date.now() - t0,
+        coloredBuildings: colored, monument: built?.spec.name ?? null, roads: usedRoads.length, waterCm2: water.area() / 100, repairs: solid.repairs, ms: Date.now() - t0,
       },
     };
   } finally { A.dispose(); }
 }
 
-function layerResult(id: LayerId, s: Solid): LayerResult {
-  return { id, mesh: s.mesh, stats: statsOf(s.report), gate: qualityGate(s.report, s.status, {}) };
+const NO_PAINT = { wall: null, roof: null };
+export function layerResult(id: LayerId, s: Solid, color: string, part?: string): LayerResult {
+  // Paredes e telhados coloridos se repetem por cor; as demais partes são únicas.
+  const key = !part ? id : id === 'buildings' ? `${id}:${part}:${color}` : `${id}:${part}`;
+  return { id, key, color, part, mesh: s.mesh, stats: statsOf(s.report), gate: qualityGate(s.report, s.status, {}) };
 }
 const area = (p: Poly[]) => p.reduce((s, q) => s + polyArea(q), 0);
 const perimeter = (polys: Poly[]) => polys.reduce((s, p) => s + p[0].reduce((q, a, i) => { const b = p[0][(i + 1) % p[0].length]; return q + Math.hypot(b[0] - a[0], b[1] - a[1]); }, 0), 0);
@@ -365,6 +443,49 @@ function buildingUnder(o: { b: Building; h: { min: number; top: number }; box: R
   if (q.x0 > o.box.x1 || q.x1 < o.box.x0 || q.y0 > o.box.y1 || q.y1 < o.box.y0) return false;
   const pt = interiorPoint(b.polys[0]);
   return o.b.polys.some((p) => pointInPoly(pt[0], pt[1], p));
+}
+
+export interface Site { id: string; library: boolean; spec: MonumentSpec; at: Pt; angle: number; square: Poly[] | null; ring?: Pt[] }
+/** Escolhe o monumento a detalhar: o do usuário (IA/JSON) ou o da biblioteca que cair na área, ajustado ao contorno do OSM. */
+export function planMonument(cfg: ModelConfig, feats: MapFeatures, proj: ReturnType<typeof projector>, S: number, hw: number, hh: number, notices: Notice[]): Site | null {
+  const inside = (p: Pt) => Math.abs(p[0]) * S < hw - 1 && Math.abs(p[1]) * S < hh - 1;
+  const bearing = (deg: number) => ((90 - deg) * Math.PI) / 180;
+  // Abaixo disso nem janelas nem colunas caberiam no bico: fica o volume simples.
+  const tooSmall = (s: MonumentSpec) => Math.min(s.widthM, s.depthM) * S < Math.max(4, PROFILES[cfg.profile].minFeature * 10);
+  if (cfg.monument) {
+    const { spec, lat, lon, bearing: deg } = cfg.monument, at = proj.fwd(lon, lat);
+    if (!inside(at)) notices.push({ code: 'monumentOutside', params: { name: spec.name } });
+    else if (tooSmall(spec)) notices.push({ code: 'monumentTooSmall', params: { name: spec.name } });
+    else return { id: 'custom', library: false, spec, at, angle: bearing(deg), square: null };
+  }
+  if (!cfg.detailed || !cfg.buildings) return null;
+  for (const e of LIBRARY) {
+    const lm = LANDMARKS.find((l) => l.id === e.id)!, at = proj.fwd(lm.lon, lm.lat);
+    if (!inside(at)) continue;
+    const b = feats.buildings.find((x) => x.polys.some((p) => pointInPoly(at[0], at[1], p)));
+    let spec = structuredClone(e.spec), c = at, angle = bearing(e.front);
+    if (b) {
+      const o = orientedBox(b.polys[0][0]), dir: Pt = [Math.cos(angle), Math.sin(angle)], along = Math.abs(o.u[0] * dir[0] + o.u[1] * dir[1]) > 0.7;
+      const u: Pt = along ? o.u : [-o.u[1], o.u[0]], sg = u[0] * dir[0] + u[1] * dir[1] < 0 ? -1 : 1, len = 2 * (along ? o.hl : o.hs), wid = 2 * (along ? o.hs : o.hl);
+      c = o.c; angle = Math.atan2(sg * u[1], sg * u[0]);
+      // O contorno inclui o corpo do pórtico; larguras implausíveis (contorno cortado) mantêm as da biblioteca.
+      const k = len / (spec.depthM + (spec.portico?.depthM ?? 0)), kw = wid / spec.widthM;
+      if (k > 0.8 && k < 1.25 && kw > 0.8 && kw < 1.25) spec = { ...spec, depthM: len - (spec.portico?.depthM ?? 0), widthM: wid * 0.96 };
+    }
+    if (spec.portico) spec.portico.pediment = cfg.pediment;
+    if (tooSmall(spec)) { notices.push({ code: 'monumentTooSmall', params: { name: e.name } }); continue; }
+    const named = e.square ? feats.squares?.find((q) => q.name.includes(e.square!) && q.polys.some((p) => polyArea(p) > 2000)) : undefined;
+    const r = Math.max(spec.depthM, spec.widthM) * 0.75, ca = Math.cos(angle), sa = Math.sin(angle);
+    const around: Poly[] = [[([[-r, -r * 0.7], [r * 1.9, -r * 0.7], [r * 1.9, r * 0.7], [-r, r * 0.7]] as Pt[]).map(([x, y]): Pt => [c[0] + x * ca - y * sa, c[1] + x * sa + y * ca])]];
+    return { id: e.id, library: true, spec, at: c, angle, square: e.square ? named?.polys ?? around : null };
+  }
+  return null;
+}
+/** Edifícios que o monumento substitui: os que o contêm ou cujo miolo cai dentro do seu embasamento. */
+function insideSite(b: Building, site: Site, S: number): boolean {
+  if (b.polys.some((p) => pointInPoly(site.at[0], site.at[1], p))) return true;
+  const p = interiorPoint(b.polys[0]);
+  return !!site.ring && pointInPoly(p[0] * S, p[1] * S, [site.ring]);
 }
 
 /** Recorta contornos e partes pela área útil (m), descartando o que ficou de fora. */

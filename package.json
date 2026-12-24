@@ -1,7 +1,7 @@
 {
   "name": "cityframe-3d",
   "private": true,
-  "version": "1.0.0",
+  "version": "2.0.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -12,11 +12,13 @@
     "cli": "tsx cli/main.ts"
   },
   "dependencies": {
+    "@huggingface/transformers": "^4.3.2",
     "@mapbox/vector-tile": "^3.0.0",
     "earcut": "^3.3.0",
     "fflate": "^0.8.4",
     "manifold-3d": "^4.0.0",
     "maplibre-gl": "^6.23.1",
+    "onnxruntime-web": "1.31.0-dev.20260914-8d85527a0",
     "pbf": "^5.2.1",
     "polygon-clipping": "^0.15.7",
     "react": "^19.3.1",

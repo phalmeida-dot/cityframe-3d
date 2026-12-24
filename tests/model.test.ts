@@ -127,15 +127,19 @@ describe('exportadores', () => {
     expect(t.match(/^f /gm)).toHaveLength(12);
     expect(Math.min(...[...t.matchAll(/^f (\d+) (\d+) (\d+)/gm)].flatMap((m) => m.slice(1).map(Number)))).toBe(1);
   });
-  it('3MF: pacote válido, milímetros, cores e um objeto por camada', () => {
-    const z = unzipSync(write3mf([{ id: 'terrain', mesh: cube() }, { id: 'water', mesh: cube(), name: 'Água & mar' }], 'Teste <1>'));
-    expect(Object.keys(z).sort()).toEqual(['3D/3dmodel.model', '[Content_Types].xml', '_rels/.rels']);
+  it('3MF: pacote válido, milímetros, uma cor por grupo e um item fechado por peça', () => {
+    const z = unzipSync(write3mf([{ name: 'terrain', color: '#bfa982', mesh: cube() }, { name: 'Água & mar', color: '#3f8fc4', mesh: cube() }, { name: 'base', color: '#BFA982', mesh: cube() }], 'Teste <1>'));
+    expect(Object.keys(z).sort()).toEqual(['3D/3dmodel.model', 'Metadata/Slic3r_PE_model.config', '[Content_Types].xml', '_rels/.rels']);
     const x = strFromU8(z['3D/3dmodel.model']);
     expect(x).toContain('unit="millimeter"');
-    expect(x.match(/<base /g)).toHaveLength(2);
-    expect(x.match(/<mesh>/g)).toHaveLength(2);
-    expect(x.match(/<component /g)).toHaveLength(2);
-    expect(x).toContain('Água &amp; mar');
+    expect([...x.matchAll(/<m:colorgroup id="(\d+)"><m:color color="(#[0-9A-F]{8})"\/><\/m:colorgroup>/g)].map((m) => m.slice(1))).toEqual([['1', '#BFA982FF'], ['2', '#3F8FC4FF']]);
+    const objs = [...x.matchAll(/<object id="(\d+)" type="model" pid="(\d+)" pindex="0" name="([^"]*)">/g)].map((m) => m.slice(1));
+    expect(objs).toEqual([['3', '1', 'terrain'], ['4', '2', 'Água &amp; mar'], ['5', '1', 'base']]);
+    // Mesma transformação em todos os itens: as peças continuam alinhadas entre si.
+    const items = [...x.matchAll(/<item objectid="(\d+)" transform="([^"]+)"/g)];
+    expect(items.map((m) => m[1])).toEqual(['3', '4', '5']);
+    expect(new Set(items.map((m) => m[2])).size).toBe(1);
     expect(x).toContain('Teste &lt;1&gt;');
+    expect(strFromU8(z['Metadata/Slic3r_PE_model.config']).match(/key="extruder" value="(\d)"/g)).toEqual(['key="extruder" value="1"', 'key="extruder" value="2"', 'key="extruder" value="1"']);
   });
 });

@@ -1,13 +1,15 @@
+import type { MonumentSpec } from './monument/spec';
+
 export type Pt = [number, number];
 export type Ring = Pt[];
 /** Primeiro anel = contorno externo; demais = buracos. */
 export type Poly = Ring[];
 export type Tags = Record<string, string>;
-export type LayerId = 'terrain' | 'water' | 'green' | 'roads' | 'buildings' | 'frame' | 'text';
-export const LAYERS: LayerId[] = ['terrain', 'water', 'green', 'roads', 'buildings', 'frame', 'text'];
+export type LayerId = 'terrain' | 'water' | 'green' | 'paving' | 'roads' | 'buildings' | 'monument' | 'frame' | 'text';
+export const LAYERS: LayerId[] = ['terrain', 'water', 'green', 'paving', 'roads', 'buildings', 'monument', 'frame', 'text'];
 export const LAYER_COLORS: Record<LayerId, string> = {
   terrain: '#bfa982', water: '#3f8fc4', green: '#6c9f58', roads: '#7d848c',
-  buildings: '#f1e6d2', frame: '#26313d', text: '#f0b352',
+  buildings: '#f1e6d2', paving: '#e4e2dc', monument: '#d98c86', frame: '#26313d', text: '#f0b352',
 };
 
 export type ProfileId = 'fdm04' | 'fdm06' | 'resin';
@@ -43,12 +45,21 @@ export interface ModelConfig {
   plaque: boolean;
   plaqueText: string;
   source: 'auto' | SourceId;
+  /** Usa as cores de prédios e telhados do OSM. */
+  osmColors: boolean;
+  /** Troca o volume genérico pelo monumento da biblioteca quando a escala permite. */
+  detailed: boolean;
+  /** Forma do frontão do Teatro Amazonas: triangular (padrão pedido) ou curva, como nas fotos. */
+  pediment: 'triangular' | 'arched';
+  /** Monumento paramétrico (IA ou JSON editado) a inserir na coordenada indicada. */
+  monument: { spec: MonumentSpec; lat: number; lon: number; bearing: number } | null;
 }
 export const DEFAULT_CONFIG: ModelConfig = {
   name: 'Teatro Amazonas', lat: -3.13025, lon: -60.02335, areaM: 700,
   widthMm: 150, depthMm: 150, bedMm: [220, 220], profile: 'fdm04', baseMm: 3,
   exaggeration: 1, buildingScale: 1, relief: true, buildings: true, roads: true, roadStyle: 'raised',
   water: true, green: true, frame: true, frameWidthMm: 8, plaque: true, plaqueText: 'Teatro Amazonas', source: 'auto',
+  osmColors: true, detailed: true, pediment: 'triangular', monument: null,
 };
 
 /** Aviso estruturado: a UI/CLI traduz pelo código. */
@@ -73,6 +84,8 @@ export interface MapFeatures {
   waterLines: Line[];
   sea: Poly[];
   green: Poly[];
+  /** Praças e largos com nome (inclusive os mapeados como parque). */
+  squares?: { name: string; polys: Poly[] }[];
   /** Há corpos d'água cujos anéis não puderam ser fechados com os dados recebidos. */
   waterIncomplete: boolean;
 }
