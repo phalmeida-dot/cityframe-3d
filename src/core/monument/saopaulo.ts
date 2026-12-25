@@ -2,26 +2,19 @@ import type { Wasm } from '../solids';
 import { unzlibSync } from 'fflate';
 import { BANDEIRAS_MESH_B64 } from './bandeirasMesh';
 import { EPS, Kit, type BuildOpts, type BuiltMonument, type P3, type PartKey } from './kit';
+import { tree as sculptTree } from './sculpt';
 
 /**
- * Marcos de São Paulo com modelagem dedicada (v2.2, detalhamento foto-fiel no padrão do Teatro Amazonas).
+ * Marcos de São Paulo com modelagem dedicada (v2.4, detalhamento foto-fiel no padrão de maquete de museu).
  * Frente em +x, z = 0 no piso; tudo sólido fechado, como os demais monumentos.
  */
 
-/** Árvore com copa orgânica: tronco, galhos e um cacho de 5–7 lóbulos de folhagem, ligada ao piso. */
+/** Árvore com copa orgânica (campos de distância em sculpt.ts), ligada ao piso. */
 function tree(k: Kit, x: number, y: number, z0: number, hM: number, rM: number) {
-  const m = (v: number) => v * k.S, rt = Math.max(m(0.35), 0.55 * k.mf), rc = Math.max(m(rM), 1.6 * k.mf), H = Math.max(hM * k.V, 4 * k.mr);
-  const h = (Math.abs(Math.sin(x * 12.9898 + y * 78.233)) * 43758.5453) % 1;
-  k.add('stone', k.cyl(m(x), m(y), z0 - EPS, z0 + H * 0.5, rt, rt * 0.75));
-  const zc = z0 + H * 0.64, n = 5 + Math.floor(h * 3);
-  k.add('lawn', k.ball(m(x), m(y), zc, rc * 0.72, (H * 0.34) / (rc * 0.72)));
-  for (let i = 0; i < n; i++) {
-    const a = h * 6.283 + (i * 6.283) / n, rr = rc * (0.5 + 0.12 * ((i * 7 + Math.floor(h * 10)) % 3)), off = rc * 0.52;
-    const lz = zc + (i % 2 ? 0.18 : -0.12) * H * 0.4;
-    k.add('lawn', k.ball(m(x) + Math.cos(a) * off, m(y) + Math.sin(a) * off, lz, rr, 0.85));
-    if (i % 2 === 0) k.add('stone', k.bar([m(x), m(y), z0 + H * 0.4], [m(x) + Math.cos(a) * off * 0.8, m(y) + Math.sin(a) * off * 0.8, lz - rr * 0.3], Math.max(rt * 0.5, 0.5 * k.mf)));
-  }
-  k.add('lawn', k.ball(m(x), m(y), zc + H * 0.16, rc * 0.55, 0.9));
+  const m = (v: number) => v * k.S, H = Math.max(hM * k.V, 4.5 * k.mr), R = Math.max(m(rM), 1.8 * k.mf);
+  const v = Math.abs(Math.round(x * 13 + y * 29)) % 4;
+  const [tr, cr] = sculptTree(k.w, 'broad', v, m(x), m(y), z0, H, R, k.mf);
+  k.add('stone', tr); k.add('lawn', cr);
 }
 
 /** MASP (Lina Bo Bardi, 1968): caixa de vidro de ~74 × 29 m suspensa a ~8 m por dois pórticos vermelhos, com vão livre embaixo. */

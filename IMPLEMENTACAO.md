@@ -84,6 +84,17 @@ Mapa © OpenStreetMap contributors (ODbL): ao distribuir modelos, mantenha o cr�
 
 ---
 
+# v2.4 (25/12/2026)
+
+Salto sistêmico de detalhamento arquitetônico e escultórico em todas as 35 tipologias (1.302 destinos) e marcos dedicados, com variação determinística por semente (`Kit.seed` / `mix()` / `vary()` / `pick()`), esculturas e árvores orgânicas por campos de distância (`src/core/monument/sculpt.ts`), e renderização PBR com normais suaves nas curvas, variação tonal sutil e oclusão de ambiente no preview (`src/ui/look.ts`).
+
+- **Kit (`kit.ts`)**: variação determinística por semente, caixilhos e traçaria em vãos/rosáceas, aduelas e peitoris, telhas/ardósia/chapas com cumeeira e espigões, gomos de cúpulas (`gores()`), dentículos (`comb()`).
+- **Esculturas e árvores (`sculpt.ts`)**: malhas fechadas por level-set (Manifold) para Cristo (`open`), Liberdade (`torch`), Buda (`seated`), equestre (`horse`), herói em pé/espada (`stand`/`sword`) e árvores orgânicas (`broad`, `cypress`, `pine`, `palm`), integradas a `typologies.ts` e `saopaulo.ts`.
+- **35 tipologias (`typologies.ts`)**: correção do telhado `flare()` em `castle/tenshu` e `pagoda/square` (sem vão flutuante), espessura mínima reforçada em `top()`, `cone()` e `spire()`, além de soco, frisos de andar, cunhais, cornijas com dentículos, gomos de cúpulas, contraventamento em pontes, coroa/heliponto em arranha-céus, velário no Coliseu, espelho d'água e ciprestes no Taj Mahal, pedestal Art Déco no Cristo e Fort Wood em estrela na Estátua da Liberdade.
+- **Preview (`ui/look.ts`, `ui/Preview3D.tsx`)**: materiais físicos por peça, normais com quebra de quina (`creased`), luz de estúdio e oclusão de ambiente em espaço de tela (sem alterar a geometria STL/3MF exportada).
+
+---
+
 # v2.1 (24/12/2026)
 
 As seções acima descrevem a v1.0. Esta cobre o que a v2.1 acrescenta.

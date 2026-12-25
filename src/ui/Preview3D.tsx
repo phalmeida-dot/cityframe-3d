@@ -2,11 +2,12 @@ import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import type { LayerResult, Structure } from '../core/pipeline';
+import { creased, pieceMaterial, stage, type Stage } from './look';
 
 /** Enquadramento pedido: tudo ou uma estrutura (índice). `n` muda a cada pedido, para repetir o mesmo alvo. */
 export interface View { target: 'all' | number; n: number }
 interface Props { layers: LayerResult[]; structures: Structure[]; /** Cores trocadas pelo usuário, por chave da peça. */ colors: Record<string, string>; view: View; selected: number | null; onSelect(i: number | null): void; hidden: Set<string>; wireframe: boolean; section: number; fallback: string }
-interface Scene { renderer: THREE.WebGLRenderer; scene: THREE.Scene; camera: THREE.PerspectiveCamera; controls: OrbitControls; group: THREE.Group; mark: THREE.Group; sun: THREE.DirectionalLight; plane: THREE.Plane; draw(): void; fly(to: THREE.Vector3, target: THREE.Vector3, now: boolean): void; relight(): void }
+interface Scene { renderer: THREE.WebGLRenderer; scene: THREE.Scene; camera: THREE.PerspectiveCamera; controls: OrbitControls; group: THREE.Group; mark: THREE.Group; sun: THREE.DirectionalLight; look: Stage; plane: THREE.Plane; draw(): void; fly(to: THREE.Vector3, target: THREE.Vector3, now: boolean): void; relight(): void }
 type Pick = (x: number, y: number) => number | null;
 const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 const DRAG_PX = 5;
@@ -41,23 +42,19 @@ export default function Preview3D({ layers, structures, colors, view, selected, 
     try { renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true }); } catch { setFailed(true); return; }
     renderer.setPixelRatio(Math.min(2, devicePixelRatio));
     renderer.localClippingEnabled = true;
-    // A cena é estática: a sombra só é refeita quando a luz ou as peças mudam.
-    renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap; renderer.shadowMap.autoUpdate = false; renderer.shadowMap.needsUpdate = true;
     host.appendChild(renderer.domElement);
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color('#e6eaed');
     const camera = new THREE.PerspectiveCamera(38, 1, 0.5, 4000);
     camera.up.set(0, 0, 1); camera.position.set(-100, -240, 190);
-    const sun = new THREE.DirectionalLight('#fff4e2', 2.5), fill = new THREE.DirectionalLight('#cfe0ff', 0.6);
-    sun.position.set(-120, -90, 190); fill.position.set(150, 120, 80);
-    sun.castShadow = true; sun.shadow.mapSize.set(4096, 4096); sun.shadow.normalBias = 0.06; sun.shadow.bias = -0.0004;
-    scene.add(new THREE.HemisphereLight('#ffffff', '#99948c', 1.35), sun, sun.target, fill);
+    // Celular e tablet: sombra menor e menos amostras de oclusão.
+    const light = matchMedia('(pointer: coarse)').matches || innerWidth < 900, look = stage(renderer, scene, { light }), sun = look.sun;
     const group = new THREE.Group(), mark = new THREE.Group();
     scene.add(group, mark);
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.maxPolarAngle = Math.PI * 0.95; controls.minDistance = 4; controls.maxDistance = 1500;
-    let queued = 0, flying = 0;
-    const draw = () => { if (!queued) queued = requestAnimationFrame(() => { queued = 0; renderer.render(scene, camera); }); };
+    let queued = 0, flying = 0, rest = 0;
+    // Em movimento, quadro leve; parada por um instante, a câmera ganha o quadro final com oclusão de ambiente.
+    const draw = () => { clearTimeout(rest); rest = window.setTimeout(() => look.fine(camera), light ? 260 : 140); if (!queued) queued = requestAnimationFrame(() => { queued = 0; look.quick(camera); }); };
     const stop = () => { cancelAnimationFrame(flying); flying = 0; };
     /** Leva a câmera em arco: interpola o alvo e, em coordenadas esféricas, a posição em volta dele. */
     const fly = (to: THREE.Vector3, target: THREE.Vector3, now: boolean) => {
@@ -71,7 +68,7 @@ export default function Preview3D({ layers, structures, colors, view, selected, 
       flying = requestAnimationFrame(step);
     };
     controls.addEventListener('change', draw); controls.addEventListener('start', stop);
-    const size = () => { const w = host.clientWidth, h = host.clientHeight; if (!w || !h) return; renderer.setSize(w, h); camera.aspect = w / h; camera.updateProjectionMatrix(); draw(); };
+    const size = () => { const w = host.clientWidth, h = host.clientHeight; if (!w || !h) return; renderer.setSize(w, h); look.size(w, h); camera.aspect = w / h; camera.updateProjectionMatrix(); draw(); };
     const ro = new ResizeObserver(size);
     ro.observe(host);
     // Clique ≠ arrasto: um só ponteiro, botão principal, sem sair do lugar.
@@ -80,9 +77,9 @@ export default function Preview3D({ layers, structures, colors, view, selected, 
     const onUp = (e: PointerEvent) => { pointers = Math.max(0, pointers - 1); const d = down; down = null; if (!d || d.id !== e.pointerId || e.type !== 'pointerup' || Math.hypot(e.clientX - d.x, e.clientY - d.y) > DRAG_PX) return; const r = cv.getBoundingClientRect(); select.current(pick.current(((e.clientX - r.left) / r.width) * 2 - 1, 1 - ((e.clientY - r.top) / r.height) * 2)); };
     cv.addEventListener('pointerdown', onDown); addEventListener('pointerup', onUp); addEventListener('pointercancel', onUp);
     const relight = () => { renderer.shadowMap.needsUpdate = true; draw(); };
-    ctx.current = { renderer, scene, camera, controls, group, mark, sun, plane: new THREE.Plane(V(0, 1, 0), 1e6), draw, fly, relight };
+    ctx.current = { renderer, scene, camera, controls, group, mark, sun, look, plane: new THREE.Plane(V(0, 1, 0), 1e6), draw, fly, relight };
     size();
-    return () => { stop(); removeEventListener('pointerup', onUp); removeEventListener('pointercancel', onUp); ro.disconnect(); cancelAnimationFrame(queued); controls.dispose(); disposeGroup(group); disposeGroup(mark); sun.shadow.dispose(); renderer.dispose(); cv.remove(); ctx.current = null; shownFor.current = null; };
+    return () => { stop(); removeEventListener('pointerup', onUp); removeEventListener('pointercancel', onUp); ro.disconnect(); cancelAnimationFrame(queued); clearTimeout(rest); controls.dispose(); disposeGroup(group); disposeGroup(mark); look.dispose(); renderer.dispose(); cv.remove(); ctx.current = null; shownFor.current = null; };
   }, []);
 
   useEffect(() => {
@@ -90,10 +87,7 @@ export default function Preview3D({ layers, structures, colors, view, selected, 
     if (!c) return;
     disposeGroup(c.group);
     for (const l of layers) {
-      const g = new THREE.BufferGeometry();
-      g.setAttribute('position', new THREE.BufferAttribute(l.mesh.positions, 3));
-      g.setIndex(new THREE.BufferAttribute(l.mesh.indices, 1));
-      const mat = new THREE.MeshStandardMaterial({ color: l.color, flatShading: true, roughness: l.id === 'water' ? 0.35 : 0.85, side: THREE.DoubleSide, shadowSide: THREE.BackSide, clippingPlanes: [c.plane] });
+      const g = creased(l.mesh.positions, l.mesh.indices), mat = pieceMaterial(l.id, l.key, l.color, c.plane);
       const mesh = new THREE.Mesh(g, mat);
       mesh.castShadow = mesh.receiveShadow = true;
       mesh.userData = { layer: l.key, id: l.id, color: l.color, owner: l.owner };
@@ -119,7 +113,7 @@ export default function Preview3D({ layers, structures, colors, view, selected, 
     const all = new THREE.Box3().setFromObject(c.group), R = all.getSize(new THREE.Vector3()).length(), mid = all.getCenter(new THREE.Vector3()), la = az + (s ? 0.75 : -0.62);
     // Luz pela frente do que se vê, senão fachadas voltadas para o outro lado ficam apagadas.
     c.sun.target.position.copy(mid); c.sun.position.copy(mid).addScaledVector(V(Math.cos(la) * 0.72, Math.sin(la) * 0.72, 0.78), R);
-    Object.assign(c.sun.shadow.camera, { left: -R / 1.9, right: R / 1.9, top: R / 1.9, bottom: -R / 1.9, near: 1, far: R * 2.2 }); c.sun.shadow.camera.updateProjectionMatrix();
+    Object.assign(c.sun.shadow.camera, { left: -R / 1.9, right: R / 1.9, top: R / 1.9, bottom: -R / 1.9, near: 1, far: R * 2.2 }); c.sun.shadow.camera.updateProjectionMatrix(); c.look.scale(R);
     c.relight();
     const first = shownFor.current !== layers; shownFor.current = layers;
     c.fly(target.clone().addScaledVector(dir, Math.max(6, fit(box, target, dir, c.camera) * (s ? (s.kind === 'monument' ? 1.04 : 2) : 1.04))), target, first);

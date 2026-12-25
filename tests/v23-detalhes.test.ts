@@ -9,7 +9,7 @@ let w: Wasm, list: Destination[];
 beforeAll(async () => { w = await Module(); w.setup(); list = await loadCatalog(); });
 
 describe('CityFrame 3D v2.3 (25/12/2026)', () => {
-  it('o selo de versão é v2.3 · 25/12/2026', () => { expect(APP_VERSION).toBe('v2.3 · 25/12/2026'); });
+  it('o selo de versão é v2.3 · 25/12/2026', () => { expect(APP_VERSION).toBe('v2.4 · 25/12/2026'); });
   it.each(['museu-de-arte-de-sao-paulo', 'monumento-as-bandeiras', 'obelisco-do-ibirapuera'])('%s: estanque e thinShare < 0.004', (id) => {
     const r = solo(w, list.find((x) => x.id === id)!);
     expectWatertight(r, id);

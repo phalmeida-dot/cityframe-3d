@@ -4,6 +4,7 @@ import type { Wasm } from '../solids';
 import type { Pt } from '../types';
 import type { Design, Typology } from './design';
 import { EPS, Kit, type BuildOpts, type BuiltMonument, type P3, type PartKey, type WinKind } from './kit';
+import { figure, tree as sculptTree, type Tree } from './sculpt';
 
 interface HallOpts { floors?: number; bay?: number; kind?: WinKind; key?: PartKey; ww?: number; wh?: number; cornice?: boolean; pil?: boolean; /** Faces com janelas: f(rente), b (fundos), l, r. */ faces?: string; hood?: boolean | 'gable'; frame?: PartKey | null; door?: boolean }
 type DomeKind = 'half' | 'pointed' | 'onion' | 'low' | 'bell';
@@ -19,7 +20,7 @@ const DOME: Record<DomeKind, Pt[]> = {
 class Typ extends Kit {
   readonly zb: number; readonly H: number; readonly L: number; readonly B: number; readonly st: string; readonly n: number;
   private q: BuiltMonument['box'] = { x0: 0, x1: 0, y0: 0, y1: 0 }; private s: number;
-  constructor(w: Wasm, o: BuildOpts, g: Design) { super(w, o); this.zb = -o.belowMm; this.H = g.h; this.L = g.l; this.B = g.b; this.st = g.style; this.n = g.n; this.s = g.seed >>> 0 || 1; }
+  constructor(w: Wasm, o: BuildOpts, g: Design) { super(w, o); this.zb = -o.belowMm; this.H = g.h; this.L = g.l; this.B = g.b; this.st = g.style; this.n = g.n; this.s = g.seed >>> 0 || 1; this.seed = this.s; }
   z(v: number) { return v * this.V; }
   /** Sorteio determinístico: o mesmo destino gera sempre a mesma peça. */
   r(a = 0, b = 1) { this.s = (Math.imul(this.s, 1664525) + 1013904223) >>> 0; return a + ((this.s >>> 8) / 16777216) * (b - a); }
@@ -30,43 +31,112 @@ class Typ extends Kit {
   plinth(cs: CrossSection, steps = 2, key: PartKey = 'base') {
     const pod = this.o.podiumMm, n = Math.max(1, Math.min(steps, Math.floor(pod / this.mr))), run = Math.max(this.m(0.7), this.mf * 1.3);
     for (let i = 0; i < n; i++) { const c = i ? this.offset(cs, run * i) : cs, b = c.bounds(); this.add(key, this.prism(c, this.zb, (-pod * i) / n)); this.ext(b.min[0], b.max[0], b.min[1], b.max[1]); }
+    if (pod > 1.8 * this.mr) this.add('trim', this.ring(this.offset(cs, this.d * 0.25), Math.max(this.mf * 0.85, this.d), -this.mr * 0.7, this.mr * 0.35));
   }
-  slab(hx: number, hy: number, margin = 3, steps = 2, key: PartKey = 'base', x = 0) { const g = Math.max(this.m(margin), 2.5 * this.mf); this.plinth(this.poly(this.rectPts(hx + g, hy + g, x)), steps, key); }
-  /** Volume com fileiras de janelas, soco e cornija; cantos em mm. */
+  /** Árvore orgânica (sculpt.ts), sempre assentada com embutimento e fora de caminhos/fachadas. */
+  grove(pts: [number, number, number?, number?][], kind?: Tree, z0 = 0) {
+    const sp = kind ?? this.pick('tree', ['broad', 'broad', 'cypress', 'pine'] as const);
+    pts.forEach(([x, y, hM = 7.5, rM = 2.6], i) => {
+      const h = Math.max(hM * this.V, 5 * this.mr), r = Math.max(rM * this.S, (sp === 'cypress' ? 1.15 : 1.7) * this.mf);
+      const [tr, cr] = sculptTree(this.w, sp, (this.seed + i) % 4, x, y, z0, h, r, this.mf);
+      this.add('stone', tr); this.add('lawn', cr);
+    });
+  }
+  slab(hx: number, hy: number, margin = 3, steps = 2, key: PartKey = 'base', x = 0) {
+    const g = Math.max(this.m(margin), 2.5 * this.mf), cs = this.poly(this.rectPts(hx + g, hy + g, x));
+    this.plinth(cs, steps, key);
+    if (key === 'lawn' && Math.min(hx, hy) > 10 * this.mf && g > 4.5 * this.mf && this.vary('grove') > 0.25) {
+      const sp = this.pick('treeSp', ['broad', 'cypress', 'pine'] as const), ox = hx + g * 0.56, oy = hy + g * 0.56;
+      this.grove([[x - ox, -oy, 8, 2.5], [x - ox, oy, 7, 2.2], [x + ox * 0.4, oy, 7.5, 2.3]], sp, 0);
+    }
+  }
+  /** Volume com fileiras de janelas, soco, frisos de andar, cunhais e cornija com dentículos; cantos em mm. */
   hall(x0: number, x1: number, y0: number, y1: number, z0: number, z1: number, q: HallOpts = {}) {
-    const { key = 'wall', bay = 4.5, kind = 'arch', faces = 'fblr', cornice = true } = q, h = z1 - z0, ch = cornice ? Math.max(this.mr, h * 0.05) : 0;
+    const { key = 'wall', bay = 4.5, kind = 'arch', faces = 'fblr', cornice = true } = q, h = z1 - z0, ch = cornice ? Math.max(this.mr, h * 0.055) : 0;
     const fl = Math.max(1, Math.min(q.floors ?? 1, Math.floor(h / Math.max(3.4 * this.mr, 4.2 * this.mf)))), fh = (h - ch) / fl;
     this.add(key, this.box(x0, x1, y0, y1, z0 - EPS, z1));
-    const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, side: [string, Pt, Pt, number][] = [['f', [x1, cy], [1, 0], y1 - y0], ['b', [x0, cy], [-1, 0], y1 - y0], ['l', [cx, y1], [0, 1], x1 - x0], ['r', [cx, y0], [0, -1], x1 - x0]];
-    const ww = Math.max(this.mf, Math.min(q.ww ?? bay * 0.4, bay * 0.6) * this.S), wh = fh * (q.wh ?? 0.52);
+    const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, wX = x1 - x0, wY = y1 - y0, cs = this.poly([[x0, y0], [x1, y0], [x1, y1], [x0, y1]]);
+    const side: [string, Pt, Pt, number][] = [['f', [x1, cy], [1, 0], wY], ['b', [x0, cy], [-1, 0], wY], ['l', [cx, y1], [0, 1], wX], ['r', [cx, y0], [0, -1], wX]];
+    const ww = Math.max(this.mf, Math.min(q.ww ?? bay * 0.42, bay * 0.6) * this.S), wh = fh * (q.wh ?? 0.54);
+    const hasHood = q.hood ?? (this.vary('hood') > 0.45 && fh > 6 * this.mr);
+    if (h > 5 * this.mr && Math.min(wX, wY) > 4 * this.mf) this.add('stone', this.prism(this.offset(cs, this.d * 0.45), z0 - EPS, z0 + Math.max(this.mr, Math.min(fh * 0.16, this.z(0.9)))));
     if (fh > 3 * this.mr) for (const [f, at, n, len] of side) {
       if (!faces.includes(f)) continue;
       const c = Math.max(1, Math.round(len / this.m(bay)));
       for (let i = 0; i < fl; i++) {
         const z = z0 + fh * i + fh * 0.24;
-        if (f === 'f' && q.door && !i) { const dw = Math.max(1.4 * this.mf, Math.min(len * 0.25, this.m(3.2))), k = (c - 1) / 2; this.win(at, n, 0, z0 + 0.02, dw, fh * 0.72, { kind: 'arch', wall: key, frame: q.frame }); for (const s of [-1, 1]) this.row(at, n, s > 0 ? dw : -len * 0.47, s > 0 ? len * 0.47 : -dw, Math.floor(k), z, ww, wh, { kind, wall: key, frame: q.frame }); } else this.row(at, n, -len * 0.47, len * 0.47, c, z, ww, wh, { kind, wall: key, hood: i === 1 ? q.hood : false, frame: q.frame });
+        if (f === 'f' && q.door && !i) { const dw = Math.max(1.4 * this.mf, Math.min(len * 0.25, this.m(3.2))), k = (c - 1) / 2; this.win(at, n, 0, z0 + 0.02, dw, fh * 0.74, { kind: 'arch', wall: key, frame: q.frame, hood: 'gable' }); for (const s of [-1, 1]) this.row(at, n, s > 0 ? dw : -len * 0.47, s > 0 ? len * 0.47 : -dw, Math.floor(k), z, ww, wh, { kind, wall: key, frame: q.frame }); }
+        else this.row(at, n, -len * 0.47, len * 0.47, c, z, ww, wh, { kind, wall: key, hood: i === 1 || (fl === 1 && i === 0) ? hasHood : false, frame: q.frame });
       }
-      if (q.pil) for (let i = 0; i <= c; i++) this.pilaster(at, n, Math.max(-len / 2 + this.mf * 0.7, Math.min(len / 2 - this.mf * 0.7, -len * 0.47 + (len * 0.94 * i) / c)), z0, z1 - ch, this.m(0.7));
+      if (q.pil || (fl >= 2 && len > 10 * this.mf && fh > 4.5 * this.mr && this.vary('pil') > 0.35)) {
+        const pw = q.pil ? this.m(0.75) : this.m(0.6);
+        for (let i = 0; i <= c; i++) if (q.pil || i === 0 || i === c || (c >= 4 && i % 2 === 0)) this.pilaster(at, n, Math.max(-len / 2 + this.mf * 0.7, Math.min(len / 2 - this.mf * 0.7, -len * 0.47 + (len * 0.94 * i) / c)), z0, z1 - ch, pw);
+      }
     }
-    const cs = this.poly([[x0, y0], [x1, y0], [x1, y1], [x0, y1]]);
-    if (cornice) { this.cornice(cs, z1 + EPS, ch, this.m(0.5)); if (fl > 1) this.cornice(cs, z0 + fh, this.mr, this.d * 0.7); }
+    const dentil = cornice && ch > 1.4 * this.mr && Math.min(wX, wY) > 7 * this.mf && this.vary('dentil') > 0.32;
+    if (cornice) {
+      this.cornice(cs, z1 + EPS, ch, Math.max(this.m(0.55), this.d * 1.1), 'trim', 0, 0, dentil);
+      if (fl > 1) for (let i = 1; i < fl; i++) this.cornice(cs, z0 + fh * i, Math.max(this.mr, fh * 0.06), this.d * 0.8);
+    }
   }
-  dome(key: PartKey, x: number, y: number, z0: number, r: number, h: number, kind: DomeKind = 'half', n?: number) { this.add(key, this.lathe(x, y, DOME[kind].map(([a, b], i, l): Pt => [Math.max(a * r, i === l.length - 1 ? this.mf * 0.5 : this.mf * 0.55), z0 - EPS + b * (h + EPS)]), n)); this.top(x, y, z0 + h, Math.max(r * 0.3, 3 * this.mr)); }
-  /** Remate fino, com a espessura mínima do perfil. */
-  top(x: number, y: number, z0: number, h: number, key: PartKey = 'gold') { const r = this.mf * 0.55; this.add(key, this.cyl(x, y, z0 - Math.max(EPS, this.mr), z0 + h, r, r), this.ball(x, y, z0 + h * 0.4, r * 1.7)); }
-  cone(key: PartKey, x: number, y: number, z0: number, r: number, h: number, n?: number) { this.add(key, this.cyl(x, y, z0 - EPS, z0 + h, r, this.mf * 0.5, n)); }
-  /** Coruchéu de base quadrada com lado 2r (mm). */
-  spire(key: PartKey, x: number, y: number, z0: number, r: number, h: number) { const t = this.mf * 0.45; this.add(key, this.hull([...this.rectPts(r, r, x, y).flatMap((p): P3[] => [[p[0], p[1], z0 - EPS], [p[0], p[1], z0 + 0.03]]), ...this.rectPts(t, t, x, y).map((p): P3 => [p[0], p[1], z0 + h])])); }
-  /** Telhado asiático: aba larga e rasa, corpo íngreme e quinas arrebitadas. */
+  dome(key: PartKey, x: number, y: number, z0: number, r: number, h: number, kind: DomeKind = 'half', n?: number) {
+    const prof = DOME[kind].map(([a, b], i, l): Pt => [Math.max(a * r, i === l.length - 1 ? this.mf * 0.55 : this.mf * 0.6), z0 - EPS + b * (h + EPS)]);
+    this.add(key, this.lathe(x, y, prof, n));
+    if (r > 3.2 * this.mf && h > 4 * this.mr) {
+      this.add('trim', this.cyl(x, y, z0 - EPS, z0 + Math.max(this.mr * 1.1, h * 0.07), r * 1.035, r * 1.0, n));
+      const ng = kind === 'onion' ? this.pick('ngO', [8, 10, 12] as const) : this.pick('ng', [8, 12, 16] as const);
+      const gk: PartKey = key === 'gold' ? 'gold' : this.pick('gk', ['trim', 'domeAccent'] as const);
+      this.gores(gk, x, y, prof, ng, Math.max(this.mr * 0.65, r * 0.045), Math.max(this.mf * 0.9, r * 0.07));
+    }
+    this.top(x, y, z0 + h, Math.max(r * 0.3, 3.2 * this.mr));
+  }
+  /** Remate fino, com base em colar e espessura sempre acima do mínimo imprimível. */
+  top(x: number, y: number, z0: number, h: number, key: PartKey = 'gold') {
+    const r = Math.max(this.mf * 0.62, 0.25);
+    this.add(key, this.cyl(x, y, z0 - Math.max(EPS, this.mr), z0 + h, r, r * 0.92), this.ball(x, y, z0 + h * 0.42, r * 1.65));
+    if (h > 4 * this.mr) this.add(key, this.cyl(x, y, z0 - EPS, z0 + Math.max(this.mr, h * 0.12), r * 1.65, r * 1.1), this.ball(x, y, z0 + h * 0.85, r * 1.25));
+  }
+  cone(key: PartKey, x: number, y: number, z0: number, r: number, h: number, n?: number) {
+    this.add(key, this.cyl(x, y, z0 - EPS, z0 + h, r, Math.max(this.mf * 0.58, 0.23), n));
+    if (r > 2.5 * this.mf && h > 3 * this.mr) this.add('trim', this.cyl(x, y, z0 - EPS, z0 + Math.max(this.mr, h * 0.06), r * 1.03, r * 0.98, n));
+  }
+  /** Coruchéu de base quadrada com lado 2r (mm), nervuras de canto e colarinho na base. */
+  spire(key: PartKey, x: number, y: number, z0: number, r: number, h: number) {
+    const t = Math.max(this.mf * 0.55, 0.22);
+    this.add(key, this.hull([...this.rectPts(r, r, x, y).flatMap((p): P3[] => [[p[0], p[1], z0 - EPS], [p[0], p[1], z0 + 0.03]]), ...this.rectPts(t, t, x, y).map((p): P3 => [p[0], p[1], z0 + h])]));
+    if (r > 2.2 * this.mf && h > 5 * this.mr) {
+      this.add('trim', this.box(x - r * 1.04, x + r * 1.04, y - r * 1.04, y + r * 1.04, z0 - EPS, z0 + Math.max(this.mr, h * 0.04)));
+      for (const sx of [-1, 1]) for (const sy of [-1, 1]) this.add('trim', this.bar([x + sx * r * 0.96, y + sy * r * 0.96, z0], [x + sx * t * 0.8, y + sy * t * 0.8, z0 + h * 0.94], this.mf * 1.15, this.mf * 1.15));
+    }
+  }
+  /** Telhado asiático: aba larga e rasa, corpo íngreme e quinas arrebitadas. Quando `flat`, fecha até `z0 + h` (sem vão). */
   flare(key: PartKey, x: number, y: number, z0: number, hx: number, hy: number, h: number, flat = false) {
-    const e = Math.max(this.mr, h * 0.12), lo: P3[] = this.rectPts(hx, hy, x, y).flatMap((p): P3[] => [[p[0], p[1], z0 - EPS], [p[0], p[1], z0 + e]]), a = 0.62, zm = z0 + e + (h - e) * 0.33;
+    const e = Math.max(this.mr, h * 0.14), lo: P3[] = this.rectPts(hx, hy, x, y).flatMap((p): P3[] => [[p[0], p[1], z0 - EPS], [p[0], p[1], z0 + e]]), a = 0.62, zm = z0 + e + (h - e) * 0.36;
     this.add(key, this.hull([...lo, ...this.rectPts(hx * a, hy * a, x, y).map((p): P3 => [p[0], p[1], zm])]));
-    if (!flat) { const L = Math.max(hx, hy) - Math.min(hx, hy), k = Math.max(L * 0.95, Math.min(hx, hy) * 0.18), v = hx >= hy; this.add(key, this.hull([...this.rectPts(hx * a, hy * a, x, y).flatMap((p): P3[] => [[p[0], p[1], zm - e * 0.5], [p[0], p[1], zm]]), ...[-k, k].flatMap((s): P3[] => [-1, 1].map((q) => (v ? [x + s, y + q * this.mf * 0.5, z0 + h] : [x + q * this.mf * 0.5, y + s, z0 + h])))])); this.add('trim', v ? this.box(x - k, x + k, y - this.mf * 0.6, y + this.mf * 0.6, z0 + h - EPS, z0 + h + this.mr) : this.box(x - this.mf * 0.6, x + this.mf * 0.6, y - k, y + k, z0 + h - EPS, z0 + h + this.mr)); }
-    const wd = Math.max(this.mf * 1.2, hx * 0.05);
-    for (const s of [-1, 1]) for (const t of [-1, 1]) this.add(key, this.bar([x + s * hx * a * 0.95, y + t * hy * a * 0.95, zm - e * 0.2], [x + s * hx * 1.01, y + t * hy * 1.01, z0 + e + h * 0.045], wd, Math.max(this.mr, e)));
+    if (flat) {
+      this.add(key, this.hull([...this.rectPts(hx * a, hy * a, x, y).map((p): P3 => [p[0], p[1], zm - EPS]), ...this.rectPts(hx * 0.56, hy * 0.56, x, y).map((p): P3 => [p[0], p[1], z0 + h + EPS])]));
+    } else {
+      const L = Math.max(hx, hy) - Math.min(hx, hy), k = Math.max(L * 0.95, Math.min(hx, hy) * 0.18), v = hx >= hy;
+      this.add(key, this.hull([...this.rectPts(hx * a, hy * a, x, y).flatMap((p): P3[] => [[p[0], p[1], zm - e * 0.5], [p[0], p[1], zm]]), ...[-k, k].flatMap((s): P3[] => [-1, 1].map((q) => (v ? [x + s, y + q * this.mf * 0.6, z0 + h] : [x + q * this.mf * 0.6, y + s, z0 + h])))]));
+      this.add('trim', v ? this.box(x - k, x + k, y - this.mf * 0.65, y + this.mf * 0.65, z0 + h - EPS, z0 + h + this.mr * 1.1) : this.box(x - this.mf * 0.65, x + this.mf * 0.65, y - k, y + k, z0 + h - EPS, z0 + h + this.mr * 1.1));
+      for (const s of [-1, 1]) this.add('gold', v ? this.box(x + s * k - this.mf * 0.6, x + s * k + this.mf * 0.6, y - this.mf * 0.6, y + this.mf * 0.6, z0 + h - EPS, z0 + h + this.mr * 2.1) : this.box(x - this.mf * 0.6, x + this.mf * 0.6, y + s * k - this.mf * 0.6, y + s * k + this.mf * 0.6, z0 + h - EPS, z0 + h + this.mr * 2.1));
+    }
+    const wd = Math.max(this.mf * 1.2, hx * 0.055);
+    for (const s of [-1, 1]) for (const t of [-1, 1]) this.add(key, this.bar([x + s * hx * a * 0.95, y + t * hy * a * 0.95, zm - e * 0.2], [x + s * hx * 1.01, y + t * hy * 1.01, z0 + e + h * 0.06], wd, Math.max(this.mr, e)));
+    if (Math.min(hx, hy) > 5 * this.mf) for (const s of [-1, 1]) {
+      const m = this.comb(this.poly(this.rectPts(hx * 0.88, hy * 0.88, x, y)), Math.max(this.d, hx * 0.06), this.mf * 1.1, this.mf * 1.4);
+      if (m && s > 0) this.add('accent', this.prism(m, z0 - EPS, z0 + Math.max(this.mr * 0.8, e * 0.55)));
+    }
   }
-  /** Ameias ao longo de um segmento (mm). */
-  merlons(a: Pt, b: Pt, z0: number, th: number, key: PartKey = 'wall') { const L = Math.hypot(b[0] - a[0], b[1] - a[1]), w = Math.max(this.m(1.2), 1.5 * this.mf), n = Math.max(2, Math.min(60, Math.floor(L / (2 * w)))), h = Math.max(this.z(1.4), 1.6 * this.mr); for (let i = 0; i < n; i++) { const f = (i + 0.25) / n, g = (i + 0.75) / n, p = (t: number): P3 => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, z0 + h / 2 - EPS / 2]; this.add(key, this.bar(p(f), p(g), th, h + EPS)); } }
+  /** Ameias ao longo de um segmento (mm), com capeamento quando a altura comporta. */
+  merlons(a: Pt, b: Pt, z0: number, th: number, key: PartKey = 'wall') {
+    const L = Math.hypot(b[0] - a[0], b[1] - a[1]), w = Math.max(this.m(1.2), 1.5 * this.mf), n = Math.max(2, Math.min(60, Math.floor(L / (2 * w)))), h = Math.max(this.z(1.4), 1.6 * this.mr);
+    for (let i = 0; i < n; i++) {
+      const f = (i + 0.25) / n, g = (i + 0.75) / n, p = (t: number, zz: number): P3 => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, zz];
+      this.add(key, this.bar(p(f, z0 + h / 2 - EPS / 2), p(g, z0 + h / 2 - EPS / 2), th, h + EPS));
+      if (h > 2.2 * this.mr) this.add('trim', this.bar(p(f, z0 + h + this.mr * 0.25), p(g, z0 + h + this.mr * 0.25), th + this.d * 0.6, this.mr * 0.7));
+    }
+  }
   merlonBox(hx: number, hy: number, z0: number, x = 0, y = 0, key: PartKey = 'wall') { const t = Math.max(this.m(0.7), 1.1 * this.mf), p = this.rectPts(hx - t / 2, hy - t / 2, x, y); p.forEach((a, i) => this.merlons(a, p[(i + 1) % 4], z0, t, key)); }
   merlonRing(x: number, y: number, r: number, z0: number, key: PartKey = 'wall') { const w = Math.max(this.m(1.1), 1.5 * this.mf), n = Math.max(4, Math.min(16, Math.floor((Math.PI * r) / w))), h = Math.max(this.z(1.4), 1.6 * this.mr), t = Math.max(this.m(0.7), 1.1 * this.mf), c = r - t / 2; for (let i = 0; i < n; i++) { const a = (2 * Math.PI * i) / n, d = w / 2 / c; this.add(key, this.bar([x + c * Math.cos(a - d), y + c * Math.sin(a - d), z0 + h / 2 - EPS / 2], [x + c * Math.cos(a + d), y + c * Math.sin(a + d), z0 + h / 2 - EPS / 2], t, h + EPS)); } }
   /** Janelas em volta de uma planta circular ou elíptica. */
@@ -77,25 +147,15 @@ class Typ extends Kit {
   tunnel(t: number, z0: number, wd: number, h: number, axis: 'x' | 'y', keys: PartKey[], pointed = 0, at = 0, len = 1e3) { const c = this.onWall(this.arch(t, z0, wd, h, pointed), axis === 'x' ? [at, 0] : [0, at], axis === 'x' ? [1, 0] : [0, 1], -len, len); for (const k of keys) this.cut(k, c); }
   gable(key: PartKey, x0: number, x1: number, hy: number, z0: number, h: number, y = 0, over = 0.4) { const e = this.m(over); this.roof(key, (x0 + x1) / 2, y, (x1 - x0) / 2 + e, hy + e, z0, h, 0, 'x'); }
   person(x: number, y: number, z0: number, h: number, pose: string, key: PartKey) {
-    const u = h, r = (v: number) => Math.max(v * u, this.mf * 0.55), g = (a: P3, b: P3, p: number, q = p) => this.add(key, this.union([this.hull([...this.disk(x + a[0] * u, y + a[1] * u, z0 + a[2] * u, r(p)), ...this.disk(x + b[0] * u, y + b[1] * u, z0 + b[2] * u, r(q))])]));
-    if (pose === 'seated') {
-      this.add(key, this.ball(x + 0.06 * u, y, z0 + 0.16 * u, r(0.4), 0.45), this.lathe(x - 0.05 * u, y, [[r(0.3), z0], [r(0.25), z0 + 0.3 * u], [r(0.27), z0 + 0.58 * u], [r(0.1), z0 + 0.7 * u]]), this.ball(x, y, z0 + 0.82 * u, r(0.13), 1.2), this.ball(x - 0.02 * u, y, z0 + 0.97 * u, r(0.06)));
-      for (const s of [-1, 1]) { g([-0.03, s * 0.27, 0.58], [0.1, s * 0.3, 0.3], 0.07); g([0.1, s * 0.3, 0.3], [0.26, s * 0.05, 0.26], 0.065); }
-      return;
+    const u = h, r = (v: number) => Math.max(v * u, this.mf * 0.58), g = (a: P3, b: P3, p: number, q = p) => this.add(key, this.union([this.hull([...this.disk(x + a[0] * u, y + a[1] * u, z0 + a[2] * u, r(p)), ...this.disk(x + b[0] * u, y + b[1] * u, z0 + b[2] * u, r(q))])]));
+    const body = figure(this.w, pose, u, this.mf, x, y, z0 - EPS);
+    this.add(key, body);
+    if (pose === 'torch') {
+      this.add('gold', this.cyl(x + 0.032 * u, y - 0.18 * u, z0 + 1.07 * u, z0 + 1.17 * u, r(0.034), r(0.058)), this.ball(x + 0.032 * u, y - 0.18 * u, z0 + 1.22 * u, r(0.048), 1.55));
+      for (let i = 0; i < 7; i++) { const a = (Math.PI * (i + 0.5)) / 7 - Math.PI / 2; this.add('gold', this.hull([...this.disk(x + 0.014 * u, y + 0.052 * u * Math.sin(a), z0 + (0.95 + 0.02 * Math.cos(a)) * u, r(0.014)), ...this.disk(x + 0.03 * u, y + 0.135 * u * Math.sin(a), z0 + (0.95 + 0.12 * Math.cos(a)) * u, Math.max(0.009 * u, this.mf * 0.5))])); }
+    } else if (pose === 'sword') {
+      g([0.08, -0.2, 1.05], [0.1, -0.25, 1.5], 0.022, 0.013);
     }
-    if (pose === 'horse') {
-      this.add(key, this.hull([-0.2, 0.2].flatMap((a) => this.disk(x + a * u, y, z0 + 0.36 * u, r(0.115)).concat(this.disk(x + a * u, y, z0 + 0.56 * u, r(0.1))))));
-      for (const [a, s, f] of [[0.24, 1, 0.1], [0.22, -1, 0], [-0.24, 1, -0.05], [-0.22, -1, 0.04]]) g([a, s * 0.07, 0.42], [a + f, s * 0.08, 0], 0.045, 0.035);
-      g([0.24, 0, 0.5], [0.4, 0, 0.76], 0.085, 0.06); g([0.4, 0, 0.76], [0.54, 0, 0.66], 0.06, 0.04); g([-0.28, 0, 0.52], [-0.4, 0, 0.22], 0.045, 0.03);
-      g([0, 0, 0.5], [-0.01, 0, 0.86], 0.09, 0.08); this.add(key, this.ball(x, y, z0 + 0.95 * u, r(0.06), 1.2)); g([0.02, 0.09, 0.8], [0.22, 0.12, 0.72], 0.035); g([0, -0.09, 0.8], [0.18, -0.12, 1], 0.035); for (const s of [-1, 1]) g([0, s * 0.08, 0.56], [0.08, s * 0.13, 0.32], 0.045);
-      return;
-    }
-    this.add(key, this.lathe(x, y, [[r(0.15), z0], [r(0.125), z0 + 0.25 * u], [r(0.1), z0 + 0.52 * u], [r(0.12), z0 + 0.7 * u], [r(0.1), z0 + 0.8 * u], [r(0.045), z0 + 0.84 * u]], 20), this.ball(x, y, z0 + 0.9 * u, r(0.062), 1.25), this.cyl(x, y, z0 + 0.8 * u, z0 + 0.9 * u, r(0.04)));
-    const arm = (s: number, e: P3, w: P3) => { g([0, s * 0.1, 0.76], [e[0], s * e[1], e[2]], 0.045, 0.042); g([e[0], s * e[1], e[2]], [w[0], s * w[1], w[2]], 0.042, 0.032); };
-    if (pose === 'open') for (const s of [-1, 1]) arm(s, [0, 0.28, 0.755], [0.01, 0.46, 0.75]);
-    else if (pose === 'torch') { arm(-1, [0.02, 0.17, 0.92], [0.03, 0.18, 1.12]); arm(1, [0.06, 0.16, 0.6], [0.14, 0.08, 0.6]); this.add('gold', this.cyl(x + 0.03 * u, y - 0.18 * u, z0 + 1.09 * u, z0 + 1.16 * u, r(0.03), r(0.055)), this.ball(x + 0.03 * u, y - 0.18 * u, z0 + 1.2 * u, r(0.045), 1.5)); for (let i = 0; i < 7; i++) { const a = (Math.PI * (i + 0.5)) / 7 - Math.PI / 2; g([0, 0.05 * Math.sin(a), 0.94 + 0.02 * Math.cos(a)], [0.02, 0.13 * Math.sin(a), 0.95 + 0.11 * Math.cos(a)], 0.012, 0.008); } this.add(key, this.box(x + 0.1 * u, x + 0.17 * u, y + 0.03 * u, y + 0.13 * u, z0 + 0.52 * u, z0 + 0.7 * u)); }
-    else if (pose === 'sword') { arm(-1, [0.05, 0.18, 0.95], [0.08, 0.2, 1.1]); arm(1, [0.06, 0.18, 0.6], [0.16, 0.12, 0.56]); g([0.08, -0.2, 1.05], [0.1, -0.26, 1.55], 0.022, 0.012); }
-    else { arm(-1, [0.04, 0.17, 0.58], [0.16, 0.12, 0.62]); arm(1, [0, 0.17, 0.58], [0.05, 0.15, 0.42]); }
   }
   private disk(x: number, y: number, z: number, r: number): P3[] { const p: P3[] = []; for (const [a, b, c] of [[1, 0, 0], [0, 1, 0], [0, 0, 1], [0.7, 0.7, 0], [0.7, -0.7, 0], [0.7, 0, 0.7], [0.7, 0, -0.7], [0, 0.7, 0.7], [0, 0.7, -0.7]]) p.push([x + a * r, y + b * r, z + c * r], [x - a * r, y - b * r, z - c * r]); return p; }
 }
@@ -123,7 +183,15 @@ const cable: Gen = (k) => {
     else if (k.st === 'H') { for (const s of [-1, 1]) leg(s * Y, k.zb, s * Y, T); for (const zz of [zd - th - lw * 0.3, T * 0.72, T - lw]) k.add('wall', k.box(x - lw * 0.45, x + lw * 0.45, -Y, Y, zz - lw * 0.45, zz + lw * 0.45)); }
     else { const zy = k.st === 'Y' ? T * 0.68 : T * 0.94; for (const s of [-1, 1]) { leg(s * Y, k.zb, s * Y, zd); leg(s * Y, zd - EPS, s * lw * 0.3, zy); } k.add('wall', k.box(x - lw * 0.45, x + lw * 0.45, -Y, Y, zd - th - lw * 0.6, zd - th * 0.6)); leg(0, zy - lw, 0, T, lw * 1.35, lw); }
     const reach = one ? L * 0.92 : L * 0.45, n = Math.max(4, Math.min(16, Math.floor(k.m(reach) / (3.4 * k.mf))));
-    for (const sx of [-1, 1]) for (const sy of mono ? [0] : [-1, 1]) for (let i = 0; i < n; i++) { const t = (i + 1) / n, zt = harp ? zd + (T - zd) * (0.3 + 0.66 * t) : zd + (T - zd) * (0.66 + 0.3 * t); k.add('cable', k.bar([x + sx * k.m(reach) * t, sy * (HW - k.mf * 0.5), zd - th * 0.3], [x, k.st === 'H' ? sy * Y : sy * lw * 0.25, zt], cw, cw)); }
+    for (const sx of [-1, 1]) for (const sy of mono ? [0] : [-1, 1]) for (let i = 0; i < n; i++) {
+      const t = (i + 1) / n, zt = harp ? zd + (T - zd) * (0.3 + 0.66 * t) : zd + (T - zd) * (0.66 + 0.3 * t), ax = x + sx * k.m(reach) * t;
+      k.add('cable', k.bar([ax, sy * (HW - k.mf * 0.5), zd - th * 0.3], [x, k.st === 'H' ? sy * Y : sy * lw * 0.25, zt], cw, cw));
+      k.add('accent', k.box(ax - cw * 0.7, ax + cw * 0.7, sy * (HW - k.mf * 0.5) - cw * 0.6, sy * (HW - k.mf * 0.5) + cw * 0.6, zd - th * 0.6, zd + k.mr * 1.4));
+    }
+    if (!mono) k.add('accent', k.cyl(x, 0, T - EPS, T + Math.max(k.z(2.8), 2 * k.mr), Math.max(k.mf * 0.62, 0.25)));
+    if (k.st === 'H' && T - zd > 10 * k.mr) for (const [za, zb] of [[zd + (T - zd) * 0.12, T * 0.72], [T * 0.72, T - lw]]) {
+      k.add('wall', k.bar([x, -Y, za], [x, Y, zb], lw * 0.38, lw * 0.38), k.bar([x, Y, za], [x, -Y, zb], lw * 0.38, lw * 0.38));
+    }
   }
   for (const s of [-1, 1]) for (let x = one ? L * 0.95 : L; x > (one ? L * 0.9 : L * 0.82); x -= 40) { k.add('wall', k.box(s * k.m(x) - lw * 0.5, s * k.m(x) + lw * 0.5, -HW * 0.6, HW * 0.6, k.zb, zd)); }
   k.ext(-k.m(L) - lw, k.m(L) + lw, -HW - lw * 1.3, HW + lw * 1.3);
@@ -133,8 +201,8 @@ const suspension: Gen = (k) => {
   deck(k, L, HW, () => zd, th); banks(k, L, HW, zd - th * 0.5);
   for (const s of [-1, 1]) {
     const x = k.m(sp) * s; foot(k, x, lw * 1.8, Y + lw * 1.5);
-    if (stone) { k.add('wall', k.box(x - lw * 1.1, x + lw * 1.1, -Y - lw * 0.7, Y + lw * 0.7, k.zb, T)); const a = (HW * 2) / 2; for (const q of [-1, 1]) k.tunnel(q * a * 0.5, zd, a * 0.72, (T - zd) * 0.72, 'x', ['wall'], 0.5, x, lw * 3); k.cornice(k.poly(k.rectPts(lw * 1.1, Y + lw * 0.7, x)), T + EPS, k.z(3), k.m(1), 'wall'); }
-    else { for (const y of [-Y, Y]) k.add('wall', k.hull([...k.rectPts(lw, lw * 0.6, x, y).map((p): P3 => [p[0], p[1], k.zb]), ...k.rectPts(lw * 0.65, lw * 0.5, x, y).map((p): P3 => [p[0], p[1], T])])); for (const f of [0.28, 0.5, 0.66, 0.82, 0.97]) k.add('wall', k.box(x - lw * 0.4, x + lw * 0.4, -Y, Y, T * f - lw * 0.5, T * f + lw * 0.5)); }
+    if (stone) { k.add('wall', k.box(x - lw * 1.1, x + lw * 1.1, -Y - lw * 0.7, Y + lw * 0.7, k.zb, T)); const a = (HW * 2) / 2; for (const q of [-1, 1]) k.tunnel(q * a * 0.5, zd, a * 0.72, (T - zd) * 0.72, 'x', ['wall'], 0.5, x, lw * 3); k.cornice(k.poly(k.rectPts(lw * 1.1, Y + lw * 0.7, x)), T + EPS, k.z(3.2), k.m(1.1), 'trim', 0, 0, true); for (const y of [-Y, Y]) k.add('trim', k.box(x - lw * 1.25, x + lw * 1.25, y - lw * 0.55, y + lw * 0.55, T - EPS, T + Math.max(k.z(2), 1.6 * k.mr))); }
+    else { for (const y of [-Y, Y]) { k.add('wall', k.hull([...k.rectPts(lw, lw * 0.6, x, y).map((p): P3 => [p[0], p[1], k.zb]), ...k.rectPts(lw * 0.65, lw * 0.5, x, y).map((p): P3 => [p[0], p[1], T])])); k.add('accent', k.box(x - lw * 0.75, x + lw * 0.75, y - lw * 0.55, y + lw * 0.55, T - EPS, T + Math.max(k.z(1.8), 1.5 * k.mr))); } const fs = [0.28, 0.5, 0.66, 0.82, 0.97]; for (let j = 0; j < fs.length; j++) { const f = fs[j]; k.add('wall', k.box(x - lw * 0.4, x + lw * 0.4, -Y, Y, T * f - lw * 0.5, T * f + lw * 0.5)); if (j > 0) k.add('wall', k.bar([x, -Y, T * fs[j - 1]], [x, Y, T * f], lw * 0.36, lw * 0.36), k.bar([x, Y, T * fs[j - 1]], [x, -Y, T * f], lw * 0.36, lw * 0.36)); } }
     for (const y of [-Y, Y]) { k.add('cable', k.bar([x, y, T - cw * 0.3], [k.m(L * 0.985) * s, y, zd], cw, cw)); k.add('stone', k.box(k.m(L * 0.985) * s - lw * 1.2, k.m(L * 0.985) * s + lw * 0.6, y - lw * 0.7, y + lw * 0.7, zd - th * 2, zd + lw * 0.7)); k.ext(-k.m(L) - lw, k.m(L) + lw, -Y - lw, Y + lw); }
   }
   const c = (x: number) => low + (T - low - cw * 0.3) * (x / sp) ** 2, n = 24;
@@ -149,7 +217,7 @@ const archBridge: Gen = (k) => {
   if (k.st === 'steel') {
     const T = k.z(k.H), zd = T * 0.4, th = Math.max(k.z(2.5), 2 * k.mr), R = L * 0.8, aw = Math.max(k.m(2.2), 1.7 * k.mf), Y = HW + aw * 0.4, c = (x: number) => T * (0.12 + 0.88 * (1 - (x / R) ** 2)), n = 22;
     deck(k, L, HW + aw * 0.2, () => zd, th); banks(k, L, HW, zd - th * 0.5);
-    for (const y of [-Y, Y]) { for (let i = 0; i < n; i++) { const a = -R + (2 * R * i) / n, b = -R + (2 * R * (i + 1)) / n; k.add('metal', k.bar([k.m(a), y, c(a)], [k.m(b), y, c(b)], aw, Math.max(aw, k.z(k.H * 0.05)))); } const g = Math.max(9, (3.8 * k.mf) / k.S); for (let x = 0; x < R * 0.96; x += g) for (const s of x ? [-1, 1] : [1]) k.add('metal', k.box(s * k.m(x) - k.mf * 0.6, s * k.m(x) + k.mf * 0.6, y - k.mf * 0.6, y + k.mf * 0.6, Math.min(zd - th * 0.6, c(x)), Math.max(zd - th * 0.5, c(x)))); }
+    for (const y of [-Y, Y]) { for (let i = 0; i < n; i++) { const a = -R + (2 * R * i) / n, b = -R + (2 * R * (i + 1)) / n; k.add('metal', k.bar([k.m(a), y, c(a)], [k.m(b), y, c(b)], aw, Math.max(aw, k.z(k.H * 0.05)))); } const g = Math.max(9, (3.8 * k.mf) / k.S); for (let x = 0; x < R * 0.96; x += g) for (const s of x ? [-1, 1] : [1]) { k.add('metal', k.box(s * k.m(x) - k.mf * 0.6, s * k.m(x) + k.mf * 0.6, y - k.mf * 0.6, y + k.mf * 0.6, Math.min(zd - th * 0.6, c(x)), Math.max(zd - th * 0.5, c(x)))); const x2 = x + g; if (x2 < R * 0.92 && Math.abs(c(x) - zd) > 5 * k.mr) k.add('metal', k.bar([s * k.m(x), y, zd - th * 0.5], [s * k.m(x2), y, c(x2)], k.mf * 1.15, k.mf * 1.15)); } }
     for (let x = 0; c(x) > zd + 6 * k.mr; x += Math.max(18, (6 * k.mf) / k.S)) for (const s of x ? [-1, 1] : [1]) k.add('metal', k.box(s * k.m(x) - k.mf * 0.7, s * k.m(x) + k.mf * 0.7, -Y, Y, c(x) - aw * 0.4, c(x) + aw * 0.4));
     for (const s of [-1, 1]) { const x = k.m(R) * s, p = Math.max(k.m(7), 3 * k.mf); foot(k, x, p * 1.3, Y + p); for (const y of [-Y, Y]) if (k.r() > 0.3 || s > 0) { k.add('stone', k.box(x - p * 0.7, x + p * 0.7, y - p * 0.55, y + p * 0.55, 0, zd + k.z(k.H * 0.12))); k.cornice(k.poly(k.rectPts(p * 0.7, p * 0.55, x, y)), zd + k.z(k.H * 0.12), k.z(1), k.m(0.4), 'stone'); } }
     return;
@@ -158,7 +226,7 @@ const archBridge: Gen = (k) => {
   const T = k.z(k.H), n = k.n, hump = k.st === 'hump' ? 0.32 : 0.08, f = (x: number) => T * (1 - hump * (x / L) ** 2), w = Array.from({ length: n }, (_, i) => 1 + 0.35 * (1 - Math.abs(i - (n - 1) / 2) / Math.max(1, (n - 1) / 2 + 0.5))), usable = 2 * L * 0.86, u = usable / w.reduce((a, b) => a + b, 0);
   const segs = 10; strip(k, 'wall', -L, L, -HW, HW, (x) => f(x) , -T * 0.12, 0, segs); for (let i = 0; i < segs; i++) { const a = -L + (2 * L * i) / segs, b = -L + (2 * L * (i + 1)) / segs; k.add('wall', k.hull([a, b].flatMap((x) => [-HW, HW].flatMap((y): P3[] => [[k.m(x), y, k.zb], [k.m(x), y, f(x)]])))); }
   let x = -usable / 2;
-  for (let i = 0; i < n; i++) { const s = u * w[i], c = x + s / 2, wd = Math.max(k.mf * 2, k.m(s) - Math.max(k.m(s * 0.16), 2 * k.mf)), h = Math.min(f(c) - Math.max(2.4 * k.mr, T * 0.12), wd * 0.5 + T * 0.35); k.tunnel(-k.m(c), k.zb - 1, wd, h - k.zb + 1, 'y', ['wall']); const ring = k.A.keep(k.offset(k.arch(-k.m(c), k.zb, wd, h - k.zb), Math.max(k.mf, k.m(0.7))).subtract(k.arch(-k.m(c), k.zb - 1, wd, h - k.zb + 1))); for (const q of [1, -1] as const) k.add('trim', k.and(k.onWall(q > 0 ? ring : k.A.keep(ring.mirror([1, 0])), [0, q * HW], [0, q], -EPS, k.d), k.box(-1e3, 1e3, -1e3, 1e3, k.zb, 1e3))); x += s; if (i < n - 1) for (const q of [-1, 1]) { const p = Math.max(k.m(Math.min(s * 0.1, k.B * 0.3)), 1.3 * k.mf), z1 = f(x) * 0.52; k.ext(0, 0, -HW - p * 1.7, HW + p * 1.7); k.add('stone', k.hull(([[-p, 0], [p, 0], [0, p * 1.6]] as Pt[]).flatMap(([a, b]): P3[] => [[k.m(x) + a, q * (HW - EPS + b), k.zb], [k.m(x) + a, q * (HW - EPS + b), z1]]))); } }
+  for (let i = 0; i < n; i++) { const s = u * w[i], c = x + s / 2, wd = Math.max(k.mf * 2, k.m(s) - Math.max(k.m(s * 0.16), 2 * k.mf)), h = Math.min(f(c) - Math.max(2.4 * k.mr, T * 0.12), wd * 0.5 + T * 0.35); k.tunnel(-k.m(c), k.zb - 1, wd, h - k.zb + 1, 'y', ['wall']); const ring = k.A.keep(k.offset(k.arch(-k.m(c), k.zb, wd, h - k.zb), Math.max(k.mf, k.m(0.7))).subtract(k.arch(-k.m(c), k.zb - 1, wd, h - k.zb + 1))); for (const q of [1, -1] as const) k.add('trim', k.and(k.onWall(q > 0 ? ring : k.A.keep(ring.mirror([1, 0])), [0, q * HW], [0, q], -EPS, k.d), k.box(-1e3, 1e3, -1e3, 1e3, k.zb, 1e3))); x += s; if (i < n - 1) for (const q of [-1, 1]) { const p = Math.max(k.m(Math.min(s * 0.1, k.B * 0.3)), 1.3 * k.mf), z1 = f(x) * 0.52; k.ext(0, 0, -HW - p * 1.7, HW + p * 1.7); k.add('stone', k.hull(([[-p, 0], [p, 0], [0, p * 1.6]] as Pt[]).flatMap(([a, b]): P3[] => [[k.m(x) + a, q * (HW - EPS + b), k.zb], [k.m(x) + a, q * (HW - EPS + b), z1]]))); k.add('trim', k.hull(([[-p * 1.05, 0], [p * 1.05, 0], [0, p * 1.65]] as Pt[]).map(([a, b]): P3 => [k.m(x) + a, q * (HW - EPS + b), z1 - EPS]).concat([[k.m(x), q * (HW + p * 0.55), z1 + p * 0.9]]))); } }
   const rw = Math.max(k.m(0.5), k.mf), rail = Math.max(k.z(1.1), 2 * k.mr);
   strip(k, 'road', -L, L, -HW + rw, HW - rw, f, -k.mr * 0.6, k.mr * 0.4, segs); for (const s of [-1, 1]) strip(k, 'trim', -L, L, s > 0 ? HW - rw : -HW - k.d * 0.6, s > 0 ? HW + k.d * 0.6 : -HW + rw, f, -k.mr * 0.7, rail, segs);
   k.ext(-k.m(L), k.m(L), -HW * 1.3 - k.mf * 2, HW * 1.3 + k.mf * 2);
@@ -171,10 +239,12 @@ const lighthouse: Gen = (k) => {
   k.slab(r0 * 1.7, r0 * 1.7, 2, 3); k.add('wall', seg(-EPS, zg)); k.add('stone', k.cyl(0, 0, -EPS, T * 0.05, r0 * 1.3));
   const bands = k.n; for (let i = 0; i < bands; i++) { const h = zg / (2 * bands + 1); k.add('accent', seg(h * (2 * i + 1), h * (2 * i + 2), 0.04)); }
   for (let i = 0; i < 3; i++) { const z = zg * (0.18 + 0.26 * i); k.win([at(z), 0], [1, 0], 0, z, Math.max(k.m(0.9), k.mf), Math.max(k.z(1.8), 2 * k.mr)); }
-  k.add('trim', k.lathe(0, 0, [[r1 * 0.95, zg - T * 0.03], [r1 * 1.5, zg], [r1 * 1.5, zg + Math.max(k.mr, T * 0.012)]])); k.add('metal', k.ring(k.poly(k.ngon(r1 * 1.45, r1 * 1.45, 24)), k.mf * 1.1, zg, zg + Math.max(T * 0.045, 2.5 * k.mr)));
-  k.add('trim', k.cyl(0, 0, zg, zg + T * 0.03, r1 * 0.95)); k.add('glass', k.cyl(0, 0, zg, zg + T * 0.11, r1 * 0.78)); for (let i = 0; i < 8; i++) { const a = (i * Math.PI) / 4; k.add('metal', k.cyl(r1 * 0.78 * Math.cos(a), r1 * 0.78 * Math.sin(a), zg, zg + T * 0.11 + EPS, k.mf * 0.55, undefined, 8)); }
+  k.add('trim', k.lathe(0, 0, [[r1 * 0.95, zg - T * 0.03], [r1 * 1.5, zg], [r1 * 1.5, zg + Math.max(k.mr, T * 0.012)]]));
+  { const gc = k.comb(k.poly(k.ngon(r1 * 1.15, r1 * 1.15, n ?? 12)), Math.max(k.d, r1 * 0.25), k.mf * 1.0, k.mf * 1.15); if (gc) k.add('trim', k.prism(gc, zg - T * 0.038, zg - T * 0.008)); }
+  k.add('metal', k.ring(k.poly(k.ngon(r1 * 1.45, r1 * 1.45, 24)), k.mf * 1.1, zg, zg + Math.max(T * 0.045, 2.5 * k.mr)));
+  k.add('trim', k.cyl(0, 0, zg, zg + T * 0.03, r1 * 0.95)); k.add('glass', k.cyl(0, 0, zg, zg + T * 0.11, r1 * 0.78)); for (let i = 0; i < 8; i++) { const a = (i * Math.PI) / 4; k.add('metal', k.cyl(r1 * 0.78 * Math.cos(a), r1 * 0.78 * Math.sin(a), zg, zg + T * 0.11 + EPS, Math.max(k.mf * 0.58, 0.23), undefined, 8)); }
   k.dome('roof', 0, 0, zg + T * 0.11, r1 * 0.98, T * 0.065, 'low');
-  if (k.r() > 0.35) { const w = r0 * 1.5, x = -r0 * 2.6; k.plinth(k.poly(k.rectPts(w * 0.75, w * 1.15, x)), 1); k.hall(x - w * 0.6, x + w * 0.6, -w, w, 0, T * 0.13, { kind: 'rect', bay: 3, wh: 0.45 }); k.roof('roof', x, 0, w * 0.75, w * 1.1, T * 0.13, T * 0.09, 0.6); }
+  if (k.r() > 0.35) { const w = r0 * 1.5, x = -r0 * 2.6; k.plinth(k.poly(k.rectPts(w * 0.75, w * 1.15, x)), 1); k.hall(x - w * 0.6, x + w * 0.6, -w, w, 0, T * 0.13, { kind: 'rect', bay: 3, wh: 0.45 }); k.roof('roof', x, 0, w * 0.75, w * 1.1, T * 0.13, T * 0.09, 0.6); k.add('stone', k.box(x - w * 0.35, x - w * 0.15, w * 0.55, w * 0.8, T * 0.14, T * 0.26)); }
 };
 const windmill: Gen = (k) => {
   const T = k.z(k.H), r0 = Math.max(k.m(k.L / 2), 3 * k.mf), r1 = r0 * 0.66, zc = T * 0.84, stone = k.st === 'stone', n = stone ? 32 : 8;
@@ -222,15 +292,15 @@ const skyscraper: Gen = (k) => {
   const box = (a: number, b: number, z0: number, z1: number) => {
     k.add('glass', k.box(-a, a, -b, b, z0 - EPS, z1)); for (const [at, n, len] of [[[a, 0], [1, 0], 2 * b], [[-a, 0], [-1, 0], 2 * b], [[0, b], [0, 1], 2 * a], [[0, -b], [0, -1], 2 * a]] as [Pt, Pt, number][]) { const c = Math.max(2, Math.min(18, Math.floor(len / (2.6 * rib)))); for (let i = 0; i <= c; i++) k.pilaster(at, n, -len / 2 + rib * 0.6 + ((len - rib * 1.2) * i) / c, z0, z1, rib / k.mf > 1.2 ? rib : k.mf, 'wall'); }
     k.add('wall', k.box(-a - k.d, a + k.d, -b - k.d, b + k.d, z1 - Math.max(k.mr, T * 0.012), z1 + EPS));
+    const nf = Math.min(16, Math.floor((z1 - z0) / Math.max(k.z(4.2), 4.5 * k.mr))); for (let i = 1; i < nf; i++) { const zz = z0 + ((z1 - z0) * i) / nf; k.add('wall', k.box(-a - k.d * 0.55, a + k.d * 0.55, -b - k.d * 0.55, b + k.d * 0.55, zz - k.mr * 0.45, zz + k.mr * 0.45)); }
   };
-  if (k.st === 'setback') { const n = k.n; let z = 0; for (let i = 0; i < n; i++) { const f = 1 - 0.62 * (i / n) ** 1.1, z1 = T * 0.86 * (1 - (1 - (i + 1) / n) ** 1.5); box(hx * f, hy * f, z, z1); z = z1; } k.spire('metal', 0, 0, z, hx * 0.3, T * 0.09); k.top(0, 0, T * 0.95, T * 0.09, 'metal'); return; }
-  if (k.st === 'slab') { box(hx, hy, 0, T); // v2.2: lajes de pavimento em relevo entre os montantes
-    const nf = Math.min(40, Math.floor(T / Math.max(k.z(3.6), 4 * k.mr))); for (let i = 1; i < nf; i++) { const zz = (T * i) / nf; k.add('wall', k.box(-hx - k.d * 0.6, hx + k.d * 0.6, -hy - k.d * 0.6, hy + k.d * 0.6, zz - k.mr * 0.5, zz + k.mr * 0.5)); } k.add('metal', k.box(-hx * 0.5, hx * 0.4, -hy * 0.5, hy * 0.5, T - EPS, T * 1.025)); if (k.r() > 0.4) k.top(hx * 0.2, 0, T * 1.025, T * 0.12, 'metal'); return; }
+  if (k.st === 'setback') { const n = k.n; let z = 0; for (let i = 0; i < n; i++) { const f = 1 - 0.62 * (i / n) ** 1.1, z1 = T * 0.86 * (1 - (1 - (i + 1) / n) ** 1.5); box(hx * f, hy * f, z, z1); if (i < n - 1) k.add('trim', k.ring(k.poly(k.rectPts(hx * f + k.d, hy * f + k.d)), k.mf * 1.1, z1 - EPS, z1 + Math.max(k.mr, T * 0.008))); z = z1; } k.spire('metal', 0, 0, z, hx * 0.3, T * 0.09); k.top(0, 0, T * 0.95, T * 0.09, 'metal'); return; }
+  if (k.st === 'slab') { box(hx, hy, 0, T); k.add('trim', k.ring(k.poly(k.rectPts(hx + k.d, hy + k.d)), k.mf * 1.2, T - EPS, T + Math.max(k.mr * 1.6, T * 0.012))); k.add('metal', k.box(-hx * 0.52, hx * 0.44, -hy * 0.52, hy * 0.52, T - EPS, T * 1.028)); k.add('trim', k.ring(k.poly(k.ngon(Math.min(hx, hy) * 0.34, Math.min(hx, hy) * 0.34, 24)), k.mf * 0.9, T * 1.026, T * 1.032)); if (k.r() > 0.35) k.top(hx * 0.2, 0, T * 1.028, T * 0.12, 'metal'); return; }
   // Torres afiladas e torcidas: pavimentos em vidro com lajes salientes que giram com a altura.
   const n = Math.min(60, Math.floor(T / step)), tw = k.st === 'twist' ? k.r(60, 100) : 0, e = Math.max(k.mr, step * 0.35), round = k.st === 'round', prof = (t: number) => k.st === 'twist' ? 1 - 0.18 * t : round ? 0.86 + 0.16 * Math.sin(Math.PI * Math.min(1, t * 1.05)) - 0.35 * t ** 3 : 1 - 0.68 * t ** 1.4;
   const cs = k.poly(round ? k.ngon(hx, hy, 40) : k.rectPts(hx, hy));
-  for (let i = 0; i < n; i++) { const t = i / n, f = prof(t), z0 = T * t, z1 = T * ((i + 1) / n), c = k.A.keep(k.A.keep(cs.scale([f, f])).rotate(tw * t)); k.add('glass', k.prism(c, z0 - EPS, z1)); k.add('wall', k.prism(k.offset(c, k.d), z1 - e, z1 + EPS)); }
-  const f = prof(1); if (k.st === 'taper') k.top(0, 0, T, T * 0.16, 'metal'); else k.add('metal', k.cyl(0, 0, T - EPS, T * 1.02, Math.min(hx, hy) * f * 0.6));
+  for (let i = 0; i < n; i++) { const t = i / n, f = prof(t), z0 = T * t, z1 = T * ((i + 1) / n), c = k.A.keep(k.A.keep(cs.scale([f, f])).rotate(tw * t)); k.add('glass', k.prism(c, z0 - EPS, z1)); k.add('wall', k.prism(k.offset(c, k.d), z1 - e, z1 + EPS)); if (i % 3 === 0) { const f2 = prof((i + 1) / n); for (let j = 0; j < 4; j++) { const a = ((j * 90 + tw * t) * Math.PI) / 180, R1 = Math.min(hx, hy) * f, R2 = Math.min(hx, hy) * f2; k.add('trim', k.bar([R1 * Math.cos(a), R1 * Math.sin(a), z0], [R2 * Math.cos(a), R2 * Math.sin(a), z1], k.mf * 1.05, k.mf * 1.05)); } } }
+  const f = prof(1); if (k.st === 'taper') { k.add('trim', k.cyl(0, 0, T - EPS, T + T * 0.035, Math.min(hx, hy) * f * 0.72, Math.max(k.mf, Math.min(hx, hy) * f * 0.25))); k.top(0, 0, T + T * 0.02, T * 0.15, 'metal'); } else k.add('metal', k.cyl(0, 0, T - EPS, T * 1.025, Math.min(hx, hy) * f * 0.62));
 };
 const lattice: Gen = (k) => {
   const T = k.z(k.H), R = Math.max(k.m(k.L / 2), 5 * k.mf), musa = k.st === 'straight', p = (t: number) => (musa ? 1 - 0.12 * t : towerProfile(t) * 0.86), lw = (t: number) => Math.max(musa ? k.m(0.35) : R * 0.24 * (1 - t) ** 1.3 + R * 0.035, 1.3 * k.mf), lv = musa ? Array.from({ length: k.n + 1 }, (_, i) => i / k.n) : [0, 0.09, 0.175, 0.26, 0.35, 0.44, 0.54, 0.64, 0.74, 0.84], bw = Math.max(k.m(0.3), 1.05 * k.mf);
@@ -242,16 +312,19 @@ const lattice: Gen = (k) => {
     if (!musa && i < 3) continue; // pernas independentes até a segunda plataforma
     for (const [u, v] of [[[-1, -1], [1, -1]], [[1, -1], [1, 1]], [[1, 1], [-1, 1]], [[-1, 1], [-1, -1]]]) if (c(b) > 1.3 * bw) { k.add('metal', k.bar(at(u[0], u[1], a), at(v[0], v[1], b), bw, bw), k.bar(at(v[0], v[1], a), at(u[0], u[1], b), bw, bw), k.bar(at(u[0], u[1], b), at(v[0], v[1], b), bw, bw)); }
   }
-  const plat = (t: number, g = 1.12) => { const h = Math.max(R * p(t) * g, 1.5 * k.mf), e = Math.max(T * 0.012, 1.5 * k.mr); k.add('trim', k.box(-h, h, -h, h, T * t - e, T * t + e * 0.4)); k.add('metal', k.ring(k.poly(k.rectPts(h, h)), k.mf * 1.1, T * t, T * t + e * 0.4 + Math.max(k.z(1.2), 2 * k.mr))); };
+  const plat = (t: number, g = 1.12) => { const h = Math.max(R * p(t) * g, 1.5 * k.mf), e = Math.max(T * 0.014, 1.6 * k.mr); k.add('trim', k.box(-h, h, -h, h, T * t - e, T * t + e * 0.45)); k.add('metal', k.ring(k.poly(k.rectPts(h, h)), Math.max(k.mf * 1.15, 0.45), T * t, T * t + e * 0.45 + Math.max(k.z(1.2), 2.1 * k.mr))); const gc = k.comb(k.poly(k.rectPts(h * 0.9, h * 0.9)), Math.max(k.d, h * 0.08), k.mf * 1.1, k.mf * 1.2); if (gc) k.add('trim', k.prism(gc, T * t - e * 1.55, T * t - e * 0.5)); };
   if (musa) { for (let i = 1; i <= k.n; i++) if (i === k.n || i % Math.max(1, Math.round(k.n / 3)) === 0) plat(i / k.n, i === k.n ? 1.3 : 1.08); k.add('stone', k.box(-R * 0.3, R * 0.3, -R * 0.3, R * 0.3, -EPS, T)); k.roof('roof', 0, 0, R * 0.62, R * 0.62, T, T * 0.05, 1); return; }
-  plat(0.175, 1.1); plat(0.35, 1.15); plat(0.84, 1.5);
-  // Arcos decorativos entre as pernas.
-  for (const n of DIRS) { const at0: Pt = [n[0] * R * 0.8, n[1] * R * 0.8], ro = R * 0.66, cs = k.A.keep(k.arch(0, 0, 2 * ro, T * 0.135).subtract(k.arch(0, -1, 2 * ro - 2.6 * bw, T * 0.135 - 1.3 * bw + 1))); k.add('metal', k.onWall(cs, at0, n, -bw * 0.6, bw * 0.6)); }
-  k.add('metal', k.cyl(0, 0, T * 0.83, T * 0.9, Math.max(R * 0.06, k.mf))); k.top(0, 0, T * 0.9, T * 0.1, 'metal');
+  // Sapatas em alvenaria nas quatro pernas.
+  for (const sx of [-1, 1]) for (const sy of [-1, 1]) { const q = at(sx, sy, 0), ps = lw(0) * 0.72; k.add('stone', k.box(q[0] - ps, q[0] + ps, q[1] - ps, q[1] + ps, -EPS, Math.max(T * 0.025, 2.5 * k.mr))); }
+  plat(0.175, 1.12); plat(0.35, 1.16); plat(0.84, 1.52);
+  // Arcos decorativos entre as pernas, assentados sobre as sapatas.
+  for (const n of DIRS) { const at0: Pt = [n[0] * R * 0.7, n[1] * R * 0.7], ro = R * 0.56, cs = k.A.keep(k.arch(0, 0, 2 * ro, T * 0.132).subtract(k.arch(0, -1, 2 * ro - 2.6 * bw, T * 0.132 - 1.3 * bw + 1))); k.add('metal', k.onWall(cs, at0, n, -bw * 0.65, bw * 0.65)); }
+  k.add('metal', k.cyl(0, 0, T * 0.83, T * 0.9, Math.max(R * 0.08, k.mf * 1.1))); k.add('trim', k.cyl(0, 0, T * 0.87, T * 0.895, Math.max(R * 0.14, k.mf * 1.5))); k.top(0, 0, T * 0.9, T * 0.1, 'metal');
 };
 const obelisk: Gen = (k) => {
   const T = k.z(k.H), r = Math.max(k.m(k.L / 2), 1.8 * k.mf);
   k.slab(r * 3.4, r * 3.4, 1, 3); for (let i = 0; i < 3; i++) k.add('stone', k.box(-r * (2.9 - 0.6 * i), r * (2.9 - 0.6 * i), -r * (2.9 - 0.6 * i), r * (2.9 - 0.6 * i), -EPS, T * 0.035 * (i + 1)));
+  for (const sx of [-1, 1]) for (const sy of [-1, 1]) { const bp = r * 2.5; k.add('trim', k.box(sx * bp - k.mf * 0.9, sx * bp + k.mf * 0.9, sy * bp - k.mf * 0.9, sy * bp + k.mf * 0.9, -EPS, Math.max(T * 0.055, 2.6 * k.mr))); }
   const zb = T * 0.105, ph = T * 0.1; k.add('wall', k.box(-r * 1.4, r * 1.4, -r * 1.4, r * 1.4, zb - EPS, zb + ph)); k.cornice(k.poly(k.rectPts(r * 1.4, r * 1.4)), zb + ph + EPS, k.z(0.5), k.m(0.3)); for (const n of DIRS) k.add('gold', k.onWall(k.rect(0, zb + ph * 0.25, r * 1.7, ph * 0.45), [n[0] * r * 1.4, n[1] * r * 1.4], n, -EPS, k.d * 0.8));
   const z0 = zb + ph; if (k.st === 'column') { k.add('wall', k.lathe(0, 0, [[r * 1.25, z0 - EPS], [r * 1.2, z0 + T * 0.02], [r, z0 + T * 0.03], [r * 0.86, T * 0.78]])); const nf = Math.min(5, Math.floor((T * 0.5) / (5 * k.mr))); for (let i = 1; i <= nf; i++) { const z = z0 + ((T * 0.78 - z0) * i) / (nf + 1); k.add('trim', k.cyl(0, 0, z, z + k.mr, r * 0.96 + k.d)); } k.add('trim', k.lathe(0, 0, [[r * 0.86, T * 0.77], [r * 1.5, T * 0.81], [r * 1.5, T * 0.83]])); k.person(0, 0, T * 0.83 - EPS, Math.max(T * 0.17, 9 * k.mf), k.r() > 0.5 ? 'sword' : 'stand', 'gold'); return; }
   const a = r * 0.68, zt = T * 0.93; k.add('wall', k.hull([...k.rectPts(r, r).map((p): P3 => [p[0], p[1], z0 - EPS]), ...k.rectPts(a, a).map((p): P3 => [p[0], p[1], zt])])); k.spire('gold', 0, 0, zt, a, T * 0.07);
@@ -311,6 +384,7 @@ const monastery: Gen = (k) => {
   const cy = -hy + w * 0.7, cw = w * 0.7, zc = T * 0.46; k.hall(-hx * 0.9, hx * 0.92, cy - cw, cy + cw, 0, zc, { bay: 5, faces: 'flr', door: true }); k.gable('roof', -hx * 0.9, hx * 0.92, cw, zc, cw * 0.9, cy); k.ext(-hx, hx, cy - cw - k.m(2), hy); const t = cw * 0.52;
   for (const s of k.n > 1 ? [-1, 1] : [-1]) { const y = cy + s * cw * 0.72, x = hx * 0.92 - t; k.hall(x - t, x + t, y - t, y + t, 0, T * 0.74, { floors: 3, bay: (2 * t) / k.S }); if (k.st === 'baroque') k.dome('dome', x, y, T * 0.74, t * 0.95, T * 0.2, 'onion', 16); else k.spire('roof', x, y, T * 0.74, t * 1.05, T * 0.26); k.top(x, y, T * (k.st === 'baroque' ? 0.94 : 1), T * 0.04); }
   k.add('lawn', k.box(-hx + w, hx - w, -hy + w * 1.4, hy - w, -EPS, k.mr)); k.add('stone', k.cyl(0, (w * 0.4) / 2, -EPS, z1 * 0.35, Math.max(w * 0.2, 1.5 * k.mf), undefined, 8)); k.balustrade(([[-hx + w * 1.2, -hy + w * 1.6], [hx - w * 1.2, -hy + w * 1.6], [hx - w * 1.2, hy - w * 1.2], [-hx + w * 1.2, hy - w * 1.2], [-hx + w * 1.2, -hy + w * 1.6]] as Pt[]).map((p): P3 => [p[0], p[1], 0]), z1 * 0.3, { panel: 'wall', post: 4, ribs: false });
+  if (hx - w * 1.6 > 5 * k.mf && hy - w * 1.8 > 5 * k.mf) k.grove([[-hx * 0.35, hy * 0.32, 7.5, 1.8], [hx * 0.35, hy * 0.32, 7.5, 1.8], [-hx * 0.35, -hy * 0.08, 7, 1.7], [hx * 0.35, -hy * 0.08, 7, 1.7]], 'cypress', k.mr * 0.5);
 };
 const synagogue: Gen = (k) => {
   const T = k.z(k.H), hx = k.m(k.L / 2), W = Math.max(k.m(k.B / 2), 5 * k.mf), z1 = T * 0.55, t = W * 0.24; k.slab(hx, W, 3, 3); k.hall(-hx, hx * 0.94, -W, W, 0, z1, { floors: 2, bay: 5, faces: 'lrb' }); k.gable('roof', -hx, hx * 0.94, W, z1, W * 0.55); const f: Pt = [hx, 0];
@@ -335,7 +409,7 @@ const mosque: Gen = (k) => {
   // Pátio com arcadas e pórtico.
   const p = Math.max(W * 0.13, 2.6 * k.mf), zp = z1 * 0.52, bays = Math.min(11, Math.floor((2 * W) / (3.6 * k.mf + k.m(2)))); for (const [x0, x1, y0, y1] of [[hx * 0.28, hx, W - p, W], [hx * 0.28, hx, -W, -W + p], [hx - p, hx, -W, W]]) k.hall(x0, x1, y0, y1, 0, zp, { bay: (2 * W) / k.S / bays, wh: 0.62 });
   for (let i = 0; i < bays; i++) k.add('dome', k.ball(hx - p / 2, -W + ((2 * W) * (i + 0.5)) / bays, zp, Math.min(p, (2 * W) / bays) * 0.42, 0.8)); const iw = Math.max(W * 0.26, 4 * k.mf), ih = st === 'persian' ? z1 * 1.35 : z1 * 0.82; for (const [x, n] of st === 'persian' ? [[hx * 0.3, 1], [hx, 1]] : [[hx, 1]]) { k.add('wall', k.box(x - p * 0.8, x + k.d * 2, -iw, iw, -EPS, ih)); k.win([x + k.d * 2, 0], [n, 0], 0, 0.02, iw * 1.1, ih * 0.78, {}); k.cornice(k.poly([[x - p * 0.8, -iw], [x + k.d * 2, -iw], [x + k.d * 2, iw], [x - p * 0.8, iw]]), ih + EPS, k.mr, k.m(0.4), 'accent'); }
-  k.add('road', k.box(hx * 0.28, hx - p, -W + p, W - p, -EPS, k.mr)); k.add('stone', k.cyl(hx * 0.6, 0, 0, z1 * 0.2, Math.max(W * 0.08, 1.4 * k.mf), undefined, 8));
+  k.add('road', k.box(hx * 0.28, hx - p, -W + p, W - p, -EPS, k.mr)); k.add('stone', k.cyl(hx * 0.6, 0, 0, z1 * 0.2, Math.max(W * 0.08, 1.4 * k.mf), undefined, 8)); k.dome('dome', hx * 0.6, 0, z1 * 0.2, Math.max(W * 0.1, 1.8 * k.mf), z1 * 0.14, 'half', 8);
   const r = Math.max(k.m(1.9), 1.5 * k.mf), pos: Pt[] = [[hx * 0.28, W + r * 0.4], [hx * 0.28, -W - r * 0.4], [-hx, W + r * 0.4], [-hx, -W - r * 0.4], [hx, W + r * 0.4], [hx, -W - r * 0.4]]; for (const [x, y] of pos.slice(0, k.n)) minaret(k, x, y, T, r);
 };
 const mausoleum: Gen = (k) => {
@@ -344,7 +418,13 @@ const mausoleum: Gen = (k) => {
   for (const n of DIRS) { const at: Pt = [n[0] * face, n[1] * face], pw = oct ? W * 0.36 : W * 0.4, zp = z1 * (oct ? 0.98 : 1.14); if (!oct) k.add('wall', k.onWall(k.rect(0, -EPS, pw * 2, zp + EPS), at, n, -W * 0.3, k.d)); k.win([n[0] * (face + (oct ? 0 : k.d)), n[1] * (face + (oct ? 0 : k.d))], n, 0, 0.02, pw * 1.15, z1 * 0.8, { wall: 'wall' }); if (!oct) for (const s of [-1, 1]) for (const f of [0.08, 0.52]) k.win(at, n, s * W * 0.58, z1 * f, W * 0.18, z1 * 0.32); }
   if (!oct) for (const a of [-1, 1]) for (const b of [-1, 1]) { const x = a * (W - c / 2), y = b * (W - c / 2), l = Math.SQRT1_2; for (const f of [0.08, 0.52]) k.win([x, y], [a * l, b * l], 0, z1 * f, W * 0.16, z1 * 0.32); const rr = Math.max(W * 0.17, 2 * k.mf); k.add('trim', k.cyl(a * W * 0.62, b * W * 0.62, z1 - EPS, z1 + T * 0.02, rr * 1.15)); for (let i = 0; i < 6; i++) k.add('trim', k.cyl(a * W * 0.62 + rr * Math.cos((i * Math.PI) / 3), b * W * 0.62 + rr * Math.sin((i * Math.PI) / 3), z1, z1 + T * 0.09, k.mf * 0.55, undefined, 8)); k.add('wall', k.cyl(a * W * 0.62, b * W * 0.62, z1, z1 + T * 0.09, rr * 0.45)); k.add('trim', k.cyl(a * W * 0.62, b * W * 0.62, z1 + T * 0.085, z1 + T * 0.1, rr * 1.25)); k.dome('dome', a * W * 0.62, b * W * 0.62, z1 + T * 0.1, rr * 1.05, rr * 1.15, 'pointed'); }
   const R = W * (oct ? 0.72 : 0.47), dh = T * 0.13; k.add('drum', k.cyl(0, 0, z1 - EPS, z1 + dh, R * 0.95)); k.around(R * 0.95, R * 0.95, 16, z1 + dh * 0.2, R * 0.12, dh * 0.55, 'arch', 0, 0, 'drum'); k.add('accent', k.cyl(0, 0, z1 + dh - k.mr, z1 + dh + EPS, R)); k.dome('dome', 0, 0, z1 + dh, R, T * 0.45 - R * 0.1, k.st === 'cone' ? 'pointed' : 'pointed');
-  if (k.n === 4) for (const a of [-1, 1]) for (const b of [-1, 1]) minaret(k, a * W * 1.75, b * W * 1.75, T * 0.74, W * 0.09); if (k.n === 4) k.plinth(k.poly(k.rectPts(W * 1.95, W * 1.95)), 2);
+  if (k.n === 4) for (const a of [-1, 1]) for (const b of [-1, 1]) minaret(k, a * W * 1.75, b * W * 1.75, T * 0.74, W * 0.09);
+  if (k.n === 4) {
+    k.plinth(k.poly(k.rectPts(W * 1.95, W * 1.95)), 2);
+    k.add('lawn', k.box(W * 1.12, W * 1.92, -W * 1.65, -W * 0.3, -EPS, k.mr * 0.6), k.box(W * 1.12, W * 1.92, W * 0.3, W * 1.65, -EPS, k.mr * 0.6));
+    k.add('river', k.box(W * 1.12, W * 1.92, -W * 0.18, W * 0.18, -EPS, k.mr * 0.45));
+    k.grove([[W * 1.38, -W * 0.55, 8.5, 1.8], [W * 1.38, W * 0.55, 8.5, 1.8], [W * 1.68, -W * 0.55, 8.5, 1.8], [W * 1.68, W * 0.55, 8.5, 1.8]], 'cypress', k.mr * 0.3);
+  }
 };
 const pagoda: Gen = (k) => {
   const n = k.n, T = k.z(k.H), R = Math.max(k.m(k.L / 2), 4 * k.mf), oct = k.st === 'oct', Z = T * 0.84, hs = Array.from({ length: n }, (_, i) => 1 - (0.32 * i) / n), u = Z / hs.reduce((a, b) => a + b, 0); let z = 0; k.slab(R * 1.45, R * 1.45, 1.5, 3, 'stone');
@@ -400,7 +480,7 @@ const greek: Gen = (k) => {
   k.slab(hx * 1.06, hy * 1.08, 2, 2); for (let i = 0; i < 3; i++) { const e = Math.max(k.mf, k.m(0.5)) * (2 - i); k.add('stone', k.box(-hx - e, hx + e, -hy - e, hy + e, -EPS, (zs * (i + 1)) / 3)); }
   const f = Math.max(3, Math.min(k.n, Math.floor((2 * hy - 2 * r) / (3.4 * r)) + 1)), s = Math.max(4, Math.min(2 * f + 1, Math.floor((2 * hx - 2 * r) / (3.4 * r)) + 1)), X = hx - r * 1.5, Y = hy - r * 1.5; const pos: Pt[] = []; for (let i = 0; i < f; i++) for (const q of [-1, 1]) pos.push([q * X, -Y + (2 * Y * i) / (f - 1)]); for (let i = 1; i < s - 1; i++) for (const q of [-1, 1]) pos.push([-X + (2 * X * i) / (s - 1), q * Y]);
   for (const [x, y] of pos) { const broken = ruin && x < X * 0.2 && k.r() > 0.55; if (broken) k.add('trim', k.cyl(x, y, zs - EPS, zs + (zc - zs) * k.r(0.25, 0.8), r, r * 0.95)); else k.column(x, y, zs, zc, r, 'trim', true); }
-  if (!ruin) { k.hall(-hx * 0.74, hx * 0.7, -hy * 0.58, hy * 0.58, zs, zc + EPS, { faces: '', door: false, cornice: false }); k.win([hx * 0.7, 0], [1, 0], 0, zs + 0.02, hy * 0.36, (zc - zs) * 0.75, { kind: 'rect' }); k.add('trim', k.box(-hx, hx, -hy, hy, zc - EPS, ze)); k.add('accent', k.ring(k.poly(k.rectPts(hx + k.d * 0.5, hy + k.d * 0.5)), k.mf * 1.2, zc + (ze - zc) * 0.42, zc + (ze - zc) * 0.82)); k.cornice(k.poly(k.rectPts(hx, hy)), ze + EPS, k.mr, k.m(0.6)); k.gable('roof', -hx, hx, hy, ze, T - ze); for (const q of [-1, 1]) k.add('wall', k.onWall(k.poly([[-hy * 0.8, ze + k.mr * 0.7], [hy * 0.8, ze + k.mr * 0.7], [0, ze + (T - ze) * 0.82]]), [q * (hx + k.m(0.4)), 0], [q, 0], -k.d, k.d * 0.5)); for (const [x, y, z] of [[hx, 0, T], [hx, hy, ze], [hx, -hy, ze], [-hx, 0, T]]) k.add('gold', k.box(x - k.mf * 1.4, x, y - k.mf * 0.8 - (y > 0 ? k.mf : 0), y + k.mf * 0.8 + (y < 0 ? k.mf : 0), z - EPS * 2, z + 2.5 * k.mr)); return; }
+  if (!ruin) { k.hall(-hx * 0.74, hx * 0.7, -hy * 0.58, hy * 0.58, zs, zc + EPS, { faces: '', door: false, cornice: false }); k.win([hx * 0.7, 0], [1, 0], 0, zs + 0.02, hy * 0.36, (zc - zs) * 0.75, { kind: 'rect' }); k.add('trim', k.box(-hx, hx, -hy, hy, zc - EPS, ze)); k.add('accent', k.ring(k.poly(k.rectPts(hx + k.d * 0.5, hy + k.d * 0.5)), k.mf * 1.2, zc + (ze - zc) * 0.42, zc + (ze - zc) * 0.82)); { const tg = k.comb(k.poly(k.rectPts(hx, hy)), Math.max(k.d * 0.8, k.mf * 0.55), k.mf * 1.0, k.mf * 1.35); if (tg) k.add('trim', k.prism(tg, zc + (ze - zc) * 0.36, zc + (ze - zc) * 0.88)); } k.cornice(k.poly(k.rectPts(hx, hy)), ze + EPS, k.mr, k.m(0.6), 'trim', 0, 0, true); k.gable('roof', -hx, hx, hy, ze, T - ze); for (const q of [-1, 1]) k.add('wall', k.onWall(k.poly([[-hy * 0.8, ze + k.mr * 0.7], [hy * 0.8, ze + k.mr * 0.7], [0, ze + (T - ze) * 0.82]]), [q * (hx + k.m(0.4)), 0], [q, 0], -k.d, k.d * 0.5)); for (const [x, y, z] of [[hx, 0, T], [hx, hy, ze], [hx, -hy, ze], [-hx, 0, T]]) k.add('gold', k.box(x - k.mf * 1.4, x, y - k.mf * 0.8 - (y > 0 ? k.mf : 0), y + k.mf * 0.8 + (y < 0 ? k.mf : 0), z - EPS * 2, z + 2.5 * k.mr)); return; }
   const th = Math.max(r * 2.2, 1.6 * k.mf); k.add('trim', k.box(X - th / 2, X + th / 2, -hy, hy, zc - EPS, ze)); for (const q of [-1, 1]) k.add('trim', k.box(X * 0.18, X, q * Y - th / 2, q * Y + th / 2, zc - EPS, ze)); k.add('trim', k.onWall(k.poly([[-hy, ze - EPS], [hy, ze - EPS], [hy * 0.1, ze + (T - ze) * 0.95], [-hy * 0.35, ze + (T - ze) * 0.68]]), [X, 0], [1, 0], -th / 2, th / 2)); for (const q of [-1, 1]) k.add('wall', k.box(-hx * 0.6, hx * 0.3, q * hy * 0.5 - th / 2, q * hy * 0.5 + th / 2, zs - EPS, zs + (zc - zs) * (q > 0 ? 0.45 : 0.62)));
 };
 const pyramid: Gen = (k) => {
@@ -421,9 +501,11 @@ const amphi: Gen = (k) => {
   }
   const fl = Math.max(1, Math.min(k.n, Math.floor(T / (4.2 * k.mr)))), wt = Math.max(k.m(5), 3 * k.mf); k.plinth(E(1.04), 2); k.add('wall', k.prism(k.A.keep(E(1).subtract(E(1, wt))), -EPS, T)); const fh = T / fl, cnt = Math.min(64, Math.floor((Math.PI * (a + b)) / Math.max(k.m(6.5), 4.4 * k.mf)));
   for (let i = 0; i < fl; i++) { k.around(a, b, cnt, fh * i + fh * 0.12, k.m(4), fh * 0.62, i === 3 ? 'rect' : 'arch'); const ch = Math.max(k.mr, fh * 0.07), co = Math.max(k.m(0.5), k.d); k.add('trim', k.ring(k.offset(E(1), co), wt * 0.7 + co, fh * (i + 1) + EPS - ch, fh * (i + 1) + EPS)); }
+  // Pilastras no ático e suportes do velário no coroamento.
+  if (fl >= 3 && Math.min(a, b) > 16 * k.mf) { const nm = Math.min(48, Math.floor(cnt * 0.75)); for (let i = 0; i < nm; i++) { const g = (2 * Math.PI * i) / nm, x = (a + k.d * 0.5) * Math.cos(g), y = (b + k.d * 0.5) * Math.sin(g), r = Math.max(k.mf * 0.55, 0.24); k.add('trim', k.cyl(x, y, T - fh * 0.9, T + Math.max(k.mr * 1.5, fh * 0.14), r, undefined, 8)); } }
   const n = Math.max(4, Math.min(14, Math.floor(T / (1.5 * k.mr)))); for (let i = 0; i < n; i++) k.add('stone', k.prism(k.A.keep(E(1, wt * 0.6).subtract(E(0.5 + (0.36 * i) / n))), -EPS, (T * 0.78 * (i + 1)) / n)); k.add('road', k.prism(E(0.52), -EPS, k.mr)); for (const d of DIRS) k.tunnel(0, -0.01, Math.max(k.m(5), 2 * k.mf), T * 0.16, d[0] ? 'x' : 'y', ['stone'], 0, (d[0] || d[1]) * (d[0] ? a : b) * 0.62, (d[0] ? a : b) * 0.2);
   // Anel externo quebrado, como nos anfiteatros que chegaram até nós.
-  if (k.st === 'ruin') { const g = k.r(0.3, 1.2); k.cut('wall', k.move(k.turn(k.box(-3 * a, 3 * a, -3 * a, 0, T * (1 - 1 / fl) , T * 2), (g * 180) / Math.PI), 0, -b * 0.1)); k.cut('trim', k.move(k.turn(k.box(-3 * a, 3 * a, -3 * a, 0, T * (1 - 1 / fl) + k.mr, T * 2), (g * 180) / Math.PI), 0, -b * 0.1)); k.cut('glass', k.move(k.turn(k.box(-3 * a, 3 * a, -3 * a, 0, T * (1 - 1 / fl), T * 2), (g * 180) / Math.PI), 0, -b * 0.1)); }
+  if (k.st === 'ruin') { const g = k.r(0.3, 1.2); k.cut('wall', k.move(k.turn(k.box(-3 * a, 3 * a, -3 * a, 0, T * (1 - 1 / fl) , T * 2), (g * 180) / Math.PI), 0, -b * 0.1)); k.cut('trim', k.move(k.turn(k.box(-3 * a, 3 * a, -3 * a, 0, T * (1 - 1 / fl), T * 2), (g * 180) / Math.PI), 0, -b * 0.1)); k.cut('glass', k.move(k.turn(k.box(-3 * a, 3 * a, -3 * a, 0, T * (1 - 1 / fl), T * 2), (g * 180) / Math.PI), 0, -b * 0.1)); }
 };
 const stadium: Gen = (k) => {
   const T = k.z(k.H), a = k.m(k.L / 2), b = k.m(k.B / 2), sq = k.st === 'rect' ? 4 : 2.6, pts = (f: number, g = 0): Pt[] => Array.from({ length: 88 }, (_, i): Pt => { const t = (2 * Math.PI * (i + 0.5)) / 88, c = Math.cos(t), s = Math.sin(t); return [(a * f - g) * Math.sign(c) * Math.abs(c) ** (2 / sq), (b * f - g) * Math.sign(s) * Math.abs(s) ** (2 / sq)]; }), E = (f: number, g = 0) => k.poly(pts(f, g));
@@ -432,14 +514,14 @@ const stadium: Gen = (k) => {
   // Pele da fachada: painéis em leque ou trançado, e cobertura em anel.
   const m = Math.min(56, Math.floor((Math.PI * (a + b)) / Math.max(k.m(9), 4 * k.mf))), P = (t: number, f: number): Pt => { const c = Math.cos(t), s = Math.sin(t); return [a * f * Math.sign(c) * Math.abs(c) ** (2 / sq), b * f * Math.sign(s) * Math.abs(s) ** (2 / sq)]; }, rw = Math.max(k.m(1.2), 1.3 * k.mf), weave = k.st === 'weave' || k.r() > 0.6;
   for (let i = 0; i < m; i++) { const t = (2 * Math.PI * i) / m, d = (2 * Math.PI) / m, A = P(t, 0.97), rib = (u: number) => { const Bp = P(t + u, 1.0); k.add('metal', k.bar([A[0], A[1], 0], [Bp[0], Bp[1], zr + EPS], rw, rw)); }; if (weave) { rib(d); rib(-d); } else rib(0); }
-  if (k.st !== 'open') { const e = Math.max(k.mr * 1.5, T * 0.04), inn = k.r(0.66, 0.74), o = pts(1.01), q = pts(inn), rr = k.A.keep(k.w.Manifold.hull([...o.map((p): P3 => [p[0], p[1], zr - EPS]), ...o.map((p): P3 => [p[0], p[1], zr + e]), ...pts(0.86).map((p): P3 => [p[0], p[1], T])])); k.add('roof', k.sub(rr, k.hull([...pts(0.94).map((p): P3 => [p[0], p[1], zr - 1]), ...pts(0.94).map((p): P3 => [p[0], p[1], zr - EPS * 0.5]), ...pts(0.8).map((p): P3 => [p[0], p[1], T - e])]), k.prism(k.poly(q), 0, 2 * T))); } else for (const s of [-1, 1]) for (const q of [-1, 1]) { const p = P(Math.atan2(q, s), 1.02), r = Math.max(k.m(1), 0.9 * k.mf); k.add('metal', k.cyl(p[0], p[1], k.zb, T * 1.5, r)); k.add('trim', k.box(p[0] - r * 2.4, p[0] + r * 2.4, p[1] - r * 2.4, p[1] + r * 2.4, T * 1.42, T * 1.56)); k.ext(-Math.abs(p[0]) - r * 3, Math.abs(p[0]) + r * 3, -Math.abs(p[1]) - r * 3, Math.abs(p[1]) + r * 3); }
+  if (k.st !== 'open') { const e = Math.max(k.mr * 1.5, T * 0.04), inn = k.r(0.66, 0.74), o = pts(1.01), q = pts(inn), rr = k.A.keep(k.w.Manifold.hull([...o.map((p): P3 => [p[0], p[1], zr - EPS]), ...o.map((p): P3 => [p[0], p[1], zr + e]), ...pts(0.86).map((p): P3 => [p[0], p[1], T])])); k.add('roof', k.sub(rr, k.hull([...pts(0.94).map((p): P3 => [p[0], p[1], zr - 1]), ...pts(0.94).map((p): P3 => [p[0], p[1], zr - EPS * 0.5]), ...pts(0.8).map((p): P3 => [p[0], p[1], T - e])]), k.prism(k.poly(q), 0, 2 * T))); const nr = 24; for (let i = 0; i < nr; i++) { const g = (2 * Math.PI * i) / nr, a0 = P(g, 1.005), a1 = P(g, inn + 0.02); k.add('metal', k.bar([a0[0], a0[1], zr + e * 0.6], [a1[0], a1[1], zr + e * 0.6], Math.max(k.mf * 0.9, 0.4), Math.max(k.mr * 0.9, 0.4))); } } else for (const s of [-1, 1]) for (const q of [-1, 1]) { const p = P(Math.atan2(q, s), 1.02), r = Math.max(k.m(1), 0.9 * k.mf); k.add('metal', k.cyl(p[0], p[1], k.zb, T * 1.5, r)); k.add('trim', k.box(p[0] - r * 2.4, p[0] + r * 2.4, p[1] - r * 2.4, p[1] + r * 2.4, T * 1.42, T * 1.56)); k.ext(-Math.abs(p[0]) - r * 3, Math.abs(p[0]) + r * 3, -Math.abs(p[1]) - r * 3, Math.abs(p[1]) + r * 3); }
 };
 const triumphal: Gen = (k) => {
   const T = k.z(k.H), W = Math.max(k.m(k.B / 2), 5 * k.mf), D = Math.max(k.m(k.L / 2), 2.6 * k.mf), z1 = T * 0.7, za = T * 0.76; k.slab(D, W, 3, 3); k.add('wall', k.box(-D, D, -W, W, -EPS, z1)); k.add('stone', k.box(-D - k.d, D + k.d, -W - k.d, W + k.d, -EPS, T * 0.07));
   const three = k.n === 3, aw = W * (three ? 0.56 : 0.86), ah = z1 * 0.84, open = (t: number, w: number, h: number) => { k.tunnel(t, -0.02, w, h, 'x', ['wall', 'stone', 'trim', 'glass', 'gold']); const ring = k.A.keep(k.offset(k.arch(t, 0, w, h), Math.max(k.mf, k.m(0.6))).subtract(k.arch(t, -1, w, h + 1))); for (const s of [1, -1] as const) k.add('trim', k.onWall(s > 0 ? ring : k.A.keep(ring.mirror([1, 0])), [s * D, 0], [s, 0], -EPS, k.d)); };
   open(0, aw, ah); if (three) for (const s of [-1, 1]) open(s * W * 0.66, W * 0.32, ah * 0.6);
   for (const s of [1, -1] as const) { for (const t of three ? [-0.93, -0.4, 0.4, 0.93] : [-0.92, -0.56, 0.56, 0.92]) { const x = s * (D + Math.max(k.m(0.7), k.mf * 0.9)), r = Math.max(k.m(0.55), 0.7 * k.mf); k.add('stone', k.box(Math.min(s * D, x + s * r * 1.5), Math.max(s * D, x + s * r * 1.5), t * W - r * 1.5, t * W + r * 1.5, -EPS, T * 0.14)); k.column(x, t * W, T * 0.14, z1, r); k.add('trim', k.box(Math.min(s * D, x + s * r * 1.6), Math.max(s * D, x + s * r * 1.6), t * W - r * 1.7, t * W + r * 1.7, z1 - EPS, za + EPS)); } if (!three) for (const q of [-1, 1]) k.add('trim', k.onWall(k.rect(q * W * 0.74, z1 * 0.42, W * 0.2, z1 * 0.3), [s * D, 0], [s, 0], -EPS, k.d)); }
-  k.add('wall', k.box(-D, D, -W, W, z1 - EPS, za)); k.cornice(k.poly(k.rectPts(D, W)), za + EPS, k.z(k.H * 0.03), k.m(0.6)); k.add('wall', k.box(-D * 0.94, D * 0.94, -W * 0.95, W * 0.95, za - EPS, T * 0.97)); for (const s of [1, -1] as const) k.add('gold', k.onWall(k.A.keep(k.rect(0, za + T * 0.05, W * 1.1, T * 0.12).subtract(k.rect(0, za + T * 0.05 + k.mf, W * 1.1 - 2 * k.mf, T * 0.12 - 2 * k.mf))), [s * D * 0.94, 0], [s, 0], -EPS, k.d)); k.cornice(k.poly(k.rectPts(D * 0.94, W * 0.95)), T, T * 0.03, k.m(0.5)); for (const s of [1, -1] as const) k.row([0, s * W], [0, s], -D * 0.8, D * 0.8, 1, z1 * 0.25, D * 0.5, z1 * 0.45, { glass: null });
+  k.add('wall', k.box(-D, D, -W, W, z1 - EPS, za)); k.cornice(k.poly(k.rectPts(D, W)), za + EPS, k.z(k.H * 0.03), k.m(0.6), 'trim', 0, 0, true); k.add('wall', k.box(-D * 0.94, D * 0.94, -W * 0.95, W * 0.95, za - EPS, T * 0.97)); for (const s of [1, -1] as const) { k.add('gold', k.onWall(k.A.keep(k.rect(0, za + T * 0.05, W * 1.1, T * 0.12).subtract(k.rect(0, za + T * 0.05 + k.mf, W * 1.1 - 2 * k.mf, T * 0.12 - 2 * k.mf))), [s * D * 0.94, 0], [s, 0], -EPS, k.d)); for (const q of [-1, 1]) k.add('trim', k.onWall(k.rect(q * W * 0.72, za + T * 0.04, W * 0.24, T * 0.13), [s * D * 0.94, 0], [s, 0], -EPS, k.d * 0.8)); } k.cornice(k.poly(k.rectPts(D * 0.94, W * 0.95)), T, T * 0.03, k.m(0.5), 'trim', 0, 0, true); for (const s of [1, -1] as const) k.row([0, s * W], [0, s], -D * 0.8, D * 0.8, 1, z1 * 0.25, D * 0.5, z1 * 0.45, { glass: null });
   if (k.st === 'quadriga') { const u = T * 0.26; for (const y of [-0.36, -0.12, 0.12, 0.36]) k.person(D * 0.2, y * W * 0.9, T - EPS, u, 'horse', 'metal'); k.person(-D * 0.35, 0, T - EPS, u * 1.25, 'torch', 'metal'); }
 };
 const ruins: Gen = (k) => {
@@ -462,7 +544,7 @@ const castle: Gen = (k) => {
   k.add('wall', k.ring(cs, th, k.zb, zw)); p.forEach((a, i) => { const b = p[(i + 1) % 4]; k.merlons(a, b, zw, Math.max(k.mf * 1.2, k.m(0.8))); }); p.forEach(([x, y], i) => roundTower(k, x, y, r * [1.05, 0.9, 1, 1.2][i], T * [0.5, 0.42, 0.46, 0.56][i], cone)); k.add('road', k.prism(k.offset(cs, -th * 0.9), -EPS, k.mr));
   // Casa da porta voltada para a frente.
   const gx = hx * 0.95, gy = -hy * 0.15, g = Math.max(r * 0.75, 2 * k.mf); k.hall(gx - g, gx + g * 0.9, gy - g * 1.5, gy + g * 1.5, 0, zw * 1.35, { faces: '' }); k.win([gx + g * 0.9, gy], [1, 0], 0, 0.02, g * 1.2, zw * 0.72, {}); if (cone) k.roof('roof', gx, gy, g * 1.1, g * 1.6, zw * 1.35, g * 1.3); else k.merlonBox(g * 0.95, g * 1.55, zw * 1.35, gx, gy);
-  const kx = -hx * 0.42, w = Math.min(hx, hy) * 0.42; k.hall(kx - w * 0.75, kx + w * 0.75, -w, w, 0, T * 0.6, { floors: 4, bay: 5 }); if (cone) { k.roof('roof', kx, 0, w * 0.82, w * 1.06, T * 0.6, w * 0.95); roundTower(k, kx + w * 0.72, w * 0.95, r * 0.62, T * 0.7, true); roundTower(k, kx - w * 0.7, -w * 0.95, r * 0.75, T * 0.8, true); } else { k.merlonBox(w * 0.75, w, T * 0.6, kx); k.hall(kx - w * 0.7, kx - w * 0.05, w * 0.3, w * 0.95, T * 0.58, T * 0.86, { floors: 2, bay: 4 }); k.merlonBox(w * 0.36, w * 0.36, T * 0.86, kx - w * 0.38, w * 0.62); }
+  const kx = -hx * 0.42, w = Math.min(hx, hy) * 0.42; k.hall(kx - w * 0.75, kx + w * 0.75, -w, w, 0, T * 0.6, { floors: 4, bay: 5 }); if (cone) { k.roof('roof', kx, 0, w * 0.82, w * 1.06, T * 0.6, w * 0.95); roundTower(k, kx + w * 0.85, w * 1.05, r * 0.62, T * 0.7, true); roundTower(k, kx - w * 0.8, -w * 1.05, r * 0.75, T * 0.8, true); } else { k.merlonBox(w * 0.75, w, T * 0.6, kx); k.hall(kx - w * 0.7, kx - w * 0.05, w * 0.3, w * 0.95, T * 0.58, T * 0.86, { floors: 2, bay: 4 }); k.merlonBox(w * 0.36, w * 0.36, T * 0.86, kx - w * 0.38, w * 0.62); }
   const lx = hx * 0.12; k.hall(kx + w * 0.75 - 0.3, lx + w * 0.95, hy * 0.18, hy * 0.18 + w * 0.6, 0, T * 0.3, { floors: 2, bay: 4.5 }); k.roof('roof', (kx + w * 0.75 + lx + w * 0.95) / 2, hy * 0.18 + w * 0.3, (lx + w * 0.2 - kx) / 2 + k.m(0.4), w * 0.34, T * 0.3, w * 0.36, 0);
 };
 const fortress: Gen = (k) => {
@@ -470,7 +552,7 @@ const fortress: Gen = (k) => {
   if (k.st === 'star') {
     // Forte abaluartado: baluartes em ponta de lança, muralha inclinada, terrapleno e quartéis.
     const n = k.n, pts: Pt[] = [], c = R * 0.7; for (let i = 0; i < n; i++) { const a = (2 * Math.PI * i) / n + Math.PI / n, h = Math.PI / n; for (const [d, r] of [[-h * 0.42, c * Math.cos(h * 0.6)], [-h * 0.3, R * 0.86], [0, R], [h * 0.3, R * 0.86], [h * 0.42, c * Math.cos(h * 0.6)]]) pts.push([r * Math.cos(a + d), r * Math.sin(a + d)]); }
-    const cs = k.poly(pts), zw = T * 0.5, slope = Math.min(R * 0.06, k.m(4)); k.plinth(k.offset(cs, Math.max(k.m(8), 3 * k.mf), 'Round'), 1, 'lawn'); for (let i = 0; i < 4; i++) k.add('wall', k.prism(k.offset(cs, (slope * (3 - i)) / 3), i ? (zw * i) / 4 - EPS : k.zb, (zw * (i + 1)) / 4)); k.add('trim', k.ring(cs, Math.max(k.m(1.6), 1.6 * k.mf), zw - EPS, zw + Math.max(k.z(1.4), 2 * k.mr))); k.cut('wall', k.prism(k.poly(k.ngon(c * 0.55, c * 0.55, n)), zw * 0.45, T)); k.add('lawn', k.prism(k.poly(k.ngon(c * 0.55 + 0.1, c * 0.55 + 0.1, n)), zw * 0.4, zw * 0.5));
+    const cs = k.poly(pts), zw = T * 0.5, slope = Math.min(R * 0.06, k.m(4)); k.plinth(k.offset(cs, Math.max(k.m(8), 3 * k.mf), 'Round'), 1, 'lawn'); for (let i = 0; i < 4; i++) k.add('wall', k.prism(k.offset(cs, (slope * (3 - i)) / 3), i ? (zw * i) / 4 - EPS : k.zb, (zw * (i + 1)) / 4)); k.add('trim', k.ring(cs, Math.max(k.m(1.6), 1.6 * k.mf), zw - EPS, zw + Math.max(k.z(1.4), 2 * k.mr))); const inner = k.poly(k.ngon(c * 0.55, c * 0.55, n)); k.add('lawn', k.prism(inner, zw * 0.42, zw * 0.52));
     const q = c * 0.3; k.hall(-q * 1.3, q * 0.1, -q * 1.2, q * 1.2, zw * 0.48, T * 0.72, { floors: 2, bay: 4.5 }); k.roof('roof', -q * 0.6, 0, q * 0.76, q * 1.26, T * 0.72, q * 0.4); pts.forEach((p, i) => { if (i % 5 === 2) { const r = Math.max(k.m(1.6), 1.3 * k.mf); k.add('trim', k.cyl(p[0] * 0.965, p[1] * 0.965, zw * 0.8, zw + T * 0.14, r)); k.dome('roof', p[0] * 0.965, p[1] * 0.965, zw + T * 0.14, r * 1.15, r * 1.1); } }); const gx = c * Math.cos(Math.PI / n) * 0.985; k.hall(gx * 0.86, gx + slope, -q * 0.32, q * 0.32, 0, zw * 1.25, { faces: '' }); k.win([gx + slope, 0], [1, 0], 0, 0.02, q * 0.3, zw * 0.75); k.top(q * 0.5, 0, zw * 0.5, T * 0.5, 'metal'); return;
   }
   const zw = T * 0.42, th = Math.max(k.m(3), 2.2 * k.mf), cs = k.poly(k.rectPts(hx, hy)); k.plinth(k.offset(cs, Math.max(k.m(5), 3 * k.mf), 'Round'), 2, 'stone'); k.add('wall', k.ring(cs, th, k.zb, zw)); const c = k.rectPts(hx, hy); c.forEach((a, i) => k.merlons(a, c[(i + 1) % 4], zw, Math.max(k.m(0.8), 1.2 * k.mf))); k.add('road', k.prism(k.offset(cs, -th * 0.9), -EPS, k.mr)); const r = R * 0.13, mid = Math.max(1, Math.round((hx / hy) * 1.2));
@@ -522,11 +604,44 @@ const market: Gen = (k) => {
   const f = hx + k.d; k.add('wall', k.box(hx * 0.9, hx, -nave * 1.12, nave * 1.12, -EPS, T * 0.68)); k.gable('wall', hx * 0.9, hx, nave * 1.12, T * 0.68, T * 0.24, 0, 0); k.win([hx, 0], [1, 0], 0, 0.02, nave * 1.05, T * 0.56, {}); k.cornice(k.poly([[hx * 0.9, -nave * 1.12], [hx, -nave * 1.12], [hx, nave * 1.12], [hx * 0.9, nave * 1.12]]), T * 0.68 + EPS, k.mr, k.m(0.4)); clockFace(k, [hx, 0], [1, 0], T * 0.77, nave * 0.17); void f; if (k.n > 1) for (const s of [-1, 1]) { const r = nave * 0.24, y = s * nave * 1.2; k.hall(hx - 2 * r, hx + k.d, y - r, y + r, 0, T * 0.84, { floors: 3, bay: (2 * r) / k.S }); k.roof('roof', hx - r, y, r * 1.08, r * 1.08, T * 0.84, T * 0.16); }
 };
 const statue: Gen = (k) => {
-  const T = k.z(k.H), R = Math.max(k.m(k.L / 2), 4 * k.mf), ped = k.st === 'horse' ? 0.45 : k.st === 'seated' ? 0.2 : k.st === 'torch' ? 0.48 : k.st === 'open' ? 0.24 : 0.36, zp = T * ped, horse = k.st === 'horse'; k.slab(R, R, 1.5, 3); k.add('stone', k.box(-R * 0.86, R * 0.86, -R * 0.86, R * 0.86, -EPS, zp * 0.16)); const a = horse ? R * 0.78 : R * 0.56, b = horse ? R * 0.4 : R * 0.56;
-  if (k.st === 'seated') { k.add('stone', k.cyl(0, 0, 0, zp * 0.6, R * 0.82)); const n = 14; for (let i = 0; i < n; i++) { const g = (2 * Math.PI * i) / n; k.add('gold', k.ball(R * 0.74 * Math.cos(g), R * 0.74 * Math.sin(g), zp * 0.62, R * 0.15, 0.9)); } k.add('gold', k.cyl(0, 0, zp * 0.4, zp + EPS, R * 0.7)); k.person(0, 0, zp, (T - zp) * 0.98, 'seated', 'metal'); return; }
-  k.add('wall', k.hull([...k.rectPts(a * 1.1, b * 1.1).map((p): P3 => [p[0], p[1], zp * 0.14]), ...k.rectPts(a, b).map((p): P3 => [p[0], p[1], zp * 0.92])])); k.cornice(k.poly(k.rectPts(a, b)), zp + EPS, zp * 0.1, k.m(0.3)); k.cornice(k.poly(k.rectPts(a * 1.08, b * 1.08)), zp * 0.26, zp * 0.08, k.m(0.2)); for (const d of DIRS) { const at: Pt = [d[0] * a * 1.03, d[1] * b * 1.03], w = d[0] ? b : a; k.add('gold', k.onWall(k.rect(0, zp * 0.38, w * 1.1, zp * 0.36), at, d, -Math.max(EPS, a * 0.06), k.d)); }
-  if (horse) k.person(0, 0, zp, Math.max(T - zp, 12 * k.mf), 'horse', 'metal'); else k.person(0, 0, zp, k.st === 'torch' ? (T - zp) * 0.82 : T - zp, k.st, 'metal');
-  if (horse) for (const s of [-1, 1]) void s; if (k.st === 'open' || k.st === 'torch') k.ext(-R, R, -(T - zp) * 0.52, (T - zp) * 0.52);
+  const T = k.z(k.H), R = Math.max(k.m(k.L / 2), 4 * k.mf), ped = k.st === 'horse' ? 0.42 : k.st === 'seated' ? 0.22 : k.st === 'torch' ? 0.48 : k.st === 'open' ? 0.24 : 0.34, zp = T * ped, horse = k.st === 'horse'; k.slab(R, R, 1.5, 3);
+  if (k.st === 'seated') {
+    k.add('stone', k.cyl(0, 0, -EPS, zp * 0.58, R * 0.88, R * 0.82), k.cyl(0, 0, zp * 0.54, zp * 0.68, R * 0.78));
+    const n = 16; for (let i = 0; i < n; i++) { const g = (2 * Math.PI * i) / n; k.add('gold', k.ball(R * 0.72 * Math.cos(g), R * 0.72 * Math.sin(g), zp * 0.66, R * 0.16, 0.85)); }
+    k.add('gold', k.cyl(0, 0, zp * 0.42, zp + EPS, R * 0.68));
+    k.person(0, 0, zp, (T - zp) * 0.98, 'seated', 'metal'); return;
+  }
+  if (k.st === 'open') {
+    // Pedestal Art Déco escalonado do Cristo Redentor, com mirante e capela na base.
+    k.add('stone', k.cyl(0, 0, -EPS, zp * 0.22, R * 0.98, R * 0.94, 16));
+    k.add('wall', k.box(-R * 0.58, R * 0.58, -R * 0.58, R * 0.58, zp * 0.2 - EPS, zp * 0.88));
+    k.add('trim', k.box(-R * 0.64, R * 0.64, -R * 0.64, R * 0.64, zp * 0.82, zp + EPS));
+    k.win([R * 0.58, 0], [1, 0], 0, zp * 0.22, Math.max(R * 0.34, 1.4 * k.mf), zp * 0.46, { kind: 'arch', glass: 'glass', frame: 'trim' });
+    for (const sx of [-1, 1]) for (const sy of [-1, 1]) k.add('trim', k.box(sx * R * 0.52 - k.d * 0.9, sx * R * 0.52 + k.d * 0.9, sy * R * 0.52 - k.d * 0.9, sy * R * 0.52 + k.d * 0.9, zp * 0.2, zp * 0.9));
+    k.person(0, 0, zp, (T - zp) * 1.0, 'open', 'metal');
+    k.ext(-R, R, -(T - zp) * 0.54, (T - zp) * 0.54); return;
+  }
+  if (k.st === 'torch') {
+    // Fort Wood em estrela de 11 pontas + pedestal clássico com colunata e balcão.
+    const pts: Pt[] = []; for (let i = 0; i < 22; i++) { const a = (2 * Math.PI * i) / 22, r = i % 2 ? R * 0.78 : R * 1.02; pts.push([r * Math.cos(a), r * Math.sin(a)]); }
+    k.add('stone', k.prism(k.poly(pts), -EPS, zp * 0.26));
+    k.add('trim', k.ring(k.poly(pts), Math.max(k.mf * 1.2, R * 0.08), zp * 0.24, zp * 0.3));
+    const a = R * 0.44;
+    k.add('wall', k.box(-a * 1.15, a * 1.15, -a * 1.15, a * 1.15, zp * 0.26 - EPS, zp * 0.42));
+    k.add('wall', k.box(-a, a, -a, a, zp * 0.4 - EPS, zp * 0.88));
+    for (const d of DIRS) {
+      const at: Pt = [d[0] * a, d[1] * a];
+      for (const s of [-0.72, -0.24, 0.24, 0.72]) k.pilaster(at, d, s * a, zp * 0.42, zp * 0.78, Math.max(k.mf, a * 0.14), 'trim', 1.3);
+      k.row(at, d, -a * 0.68, a * 0.68, 3, zp * 0.74, a * 0.22, zp * 0.11, { kind: 'rect', glass: 'glass', frame: 'trim' });
+    }
+    k.cornice(k.poly(k.rectPts(a, a)), zp * 0.92, zp * 0.08, k.m(0.4), 'trim', 0, 0, true);
+    k.add('wall', k.box(-a * 0.82, a * 0.82, -a * 0.82, a * 0.82, zp * 0.9 - EPS, zp + EPS));
+    k.person(0, 0, zp, (T - zp) * 0.82, 'torch', 'metal');
+    k.ext(-R * 1.05, R * 1.05, -R * 1.05, R * 1.05); return;
+  }
+  k.add('stone', k.box(-R * 0.86, R * 0.86, -R * 0.86, R * 0.86, -EPS, zp * 0.16)); const a = horse ? R * 0.78 : R * 0.56, b = horse ? R * 0.4 : R * 0.56;
+  k.add('wall', k.hull([...k.rectPts(a * 1.1, b * 1.1).map((p): P3 => [p[0], p[1], zp * 0.14]), ...k.rectPts(a, b).map((p): P3 => [p[0], p[1], zp * 0.92])])); k.cornice(k.poly(k.rectPts(a, b)), zp + EPS, zp * 0.1, k.m(0.3), 'trim', 0, 0, true); k.cornice(k.poly(k.rectPts(a * 1.08, b * 1.08)), zp * 0.26, zp * 0.08, k.m(0.2)); for (const d of DIRS) { const at: Pt = [d[0] * a * 1.03, d[1] * b * 1.03], w = d[0] ? b : a; k.add('gold', k.onWall(k.rect(0, zp * 0.38, w * 1.1, zp * 0.36), at, d, -Math.max(EPS, a * 0.06), k.d)); }
+  k.person(0, 0, zp, horse ? Math.max(T - zp, 12 * k.mf) : T - zp, horse ? 'horse' : k.st, 'metal');
 };
 
 export const GENERATORS: Record<Typology, Gen> = {

@@ -1,6 +1,6 @@
 # CityFrame 3D
 
-**v2.1 · 24/12/2026** · [Abrir o app](https://phalmeida-dot.github.io/cityframe-3d/)
+**v2.4 · 25/12/2026** · [Abrir o app](https://phalmeida-dot.github.io/cityframe-3d/)
 
 Gera, direto no navegador, arquivos prontos para impressão 3D (**STL** binário, **3MF** multicolor e **OBJ**) de qualquer área turística do planeta, a partir de mapas abertos: relevo real, prédios e monumentos, vias, água, áreas verdes e moldura opcional com placa em alto-relevo.
 
