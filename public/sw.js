@@ -1,5 +1,5 @@
 /* CityFrame 3D · service worker leve (PWA instalável no iOS/Android e cache dos arquivos estáticos) */
-const VERSION = 'cf3d-v2.2-2026-12-24';
+const VERSION = 'cf3d-v2.3-2026-12-25';
 const SHELL = ['./', './index.html', './manifest.webmanifest', './favicon.svg', './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png'];
 
 self.addEventListener('install', (e) => {

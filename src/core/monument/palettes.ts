@@ -3,9 +3,9 @@ import type { PartKey } from './kit';
 export type DesignPalette = Partial<Record<PartKey | 'pavingLight' | 'pavingDark', string>>;
 /** Cores dos marcos com modelagem dedicada, amostradas das fotos de referência. */
 export const DEDICATED_PALETTES: Record<string, DesignPalette> = {
-  masp: { accent: '#c8322a', wall: '#d9d6cf', glass: '#2d3a44', stone: '#b9b3a8', road: '#c9c3b8', base: '#b9b3a8', trim: '#ece8e0' },
+  masp: { accent: '#c8322a', wall: '#d9d6cf', glass: '#5d7c8c', stone: '#b9b3a8', road: '#c9c3b8', base: '#b9b3a8', trim: '#ece8e0', metal: '#2c3338' },
   bandeiras: { wall: '#a9a49b', base: '#bdb7ac', stone: '#a9a092', road: '#c2bcb0', river: '#3f7f9c' },
-  obelisco: { wall: '#e6dcc6', trim: '#f2ebdc', base: '#cfc5b0', stone: '#b3aa99', road: '#c4beb2' },
+  obelisco: { wall: '#e6dcc6', trim: '#d9cdb4', base: '#cfc5b0', stone: '#b3aa99', road: '#c4beb2', metal: '#6b4a32' },
   teatro: {
     wall: '#d98c86', trim: '#f5eee2', roof: '#4d3a35', dome: '#dcaa33', domeAccent: '#2f8a4c', domeDetail: '#4169b0', drum: '#2f2d45', glass: '#2b303b', base: '#b9626a', stone: '#8a4f43', road: '#a39c94', lawn: '#6c9f58', metal: '#b9bdc2',
     pavingLight: '#e6e3da', pavingDark: '#33383d',

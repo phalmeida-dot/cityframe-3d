@@ -11,7 +11,7 @@ beforeAll(async () => { w = await Module(); w.setup(); list = await loadCatalog(
 const tris = (r: ReturnType<typeof solo>) => r.layers.filter((l) => l.id === 'monument').reduce((a, l) => a + l.mesh.indices.length / 3, 0);
 
 describe('detalhamento v2.2 (24/12/2026)', () => {
-  it('o selo de versão é v2.2 · 24/12/2026', () => { expect(APP_VERSION).toBe('v2.2 · 24/12/2026'); });
+  it('o selo de versão é v2.2 · 24/12/2026', () => { expect(APP_VERSION).toBe('v2.3 · 25/12/2026'); });
   it.each(['museu-de-arte-de-sao-paulo', 'monumento-as-bandeiras', 'obelisco-do-ibirapuera'])('%s: modelagem foto-fiel estanque, sem parede fina e com relevo rico', (id) => {
     const r = solo(w, list.find((x) => x.id === id)!);
     expectWatertight(r, id); expect(thinShare(w, r, 0.36), id).toBeLessThan(0.004);
