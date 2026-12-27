@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="robots" content="noindex, nofollow, noarchive" />
+    <meta name="theme-color" content="#11161f" />
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="CityFrame 3D" />
+    <title>CityFrame 3D</title>
+    <style>
+      :root { color-scheme: dark; }
+      * { box-sizing: border-box; }
+      html, body { margin: 0; min-height: 100%; background: #11161f; color: #e6e9ef; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+      body { display: flex; align-items: center; justify-content: center; padding: max(16px, env(safe-area-inset-top)) 16px max(16px, env(safe-area-inset-bottom)); min-height: 100vh; min-height: 100dvh; }
+      main { width: 100%; max-width: 360px; background: #18202c; border: 1px solid #263142; border-radius: 16px; padding: 28px 22px 22px; box-shadow: 0 12px 40px rgba(0,0,0,.35); text-align: center; }
+      img.logo { width: 64px; height: 64px; border-radius: 14px; }
+      h1 { font-size: 1.45rem; margin: 14px 0 4px; font-weight: 650; letter-spacing: .2px; }
+      p.sub { margin: 0 0 20px; color: #9aa6b8; font-size: .95rem; }
+      label.campo { display: block; text-align: left; font-size: .85rem; color: #b8c1cf; margin-bottom: 6px; }
+      input[type=password] { width: 100%; font-size: 1.15rem; padding: 12px 14px; border-radius: 10px; border: 1px solid #33415a; background: #0e131b; color: #fff; outline: none; letter-spacing: .15em; }
+      input[type=password]:focus { border-color: #4f8cff; box-shadow: 0 0 0 3px rgba(79,140,255,.25); }
+      .lembrar { display: flex; align-items: center; gap: 8px; margin: 14px 0 16px; font-size: .92rem; color: #c5cdd9; text-align: left; cursor: pointer; }
+      .lembrar input { width: 18px; height: 18px; accent-color: #4f8cff; }
+      button { width: 100%; font-size: 1.05rem; font-weight: 600; padding: 12px 14px; border-radius: 10px; border: 0; background: #3b7cff; color: #fff; cursor: pointer; }
+      button:disabled { opacity: .6; cursor: progress; }
+      .erro { min-height: 1.3em; margin: 12px 0 0; color: #ff7b7b; font-size: .92rem; }
+      .aviso { margin: 12px 0 0; color: #f2c46d; font-size: .92rem; text-align: left; line-height: 1.4; }
+      .versao { margin-top: 18px; font-size: .75rem; color: #6b7687; }
+      [hidden] { display: none !important; }
+    </style>
+  </head>
+  <body>
+    <main data-cf3d-gate="1">
+      <img class="logo" src="./icons/icon-192.png" alt="" />
+      <h1>CityFrame 3D</h1>
+      <p class="sub" id="sub">Acesso protegido por senha</p>
+      <form id="form" autocomplete="on" hidden>
+        <label class="campo" for="senha">Senha</label>
+        <input id="senha" name="password" type="password" autocomplete="current-password" inputmode="text" autocapitalize="off" autocorrect="off" spellcheck="false" required />
+        <label class="lembrar"><input id="lembrar" type="checkbox" checked /> Lembrar neste aparelho</label>
+        <button id="entrar" type="submit">Entrar</button>
+        <p class="erro" id="erro" role="alert" aria-live="polite"></p>
+      </form>
+      <p class="aviso" id="aviso" hidden></p>
+      <p class="versao">v2.7 · 27/12/2026</p>
+    </main>
+    <script>
+    (function () {
+      var CFG = {"salt": "+wgjIEhn/lY9KONrEtYRfQ==", "iter": 600000, "ver": {"iv": "ART8EEz5szarctdE", "dados": "vYRu9Knb+Pec5IfgCUdcoWixuYKNcvIxZzMpFw=="}};
+      var form = document.getElementById('form'), senha = document.getElementById('senha'), lembrar = document.getElementById('lembrar');
+      var erro = document.getElementById('erro'), aviso = document.getElementById('aviso'), entrar = document.getElementById('entrar');
+      var sub = document.getElementById('sub');
+      function show(el) { el.hidden = false; }
+      function fail(msg) { aviso.textContent = msg; show(aviso); form.hidden = true; sub.textContent = 'Não foi possível abrir'; }
+      function b64d(s) { var b = atob(s), a = new Uint8Array(b.length); for (var i = 0; i < b.length; i++) a[i] = b.charCodeAt(i); return a; }
+
+      if (!window.isSecureContext || !window.crypto || !crypto.subtle) { fail('Este endereço precisa ser aberto por HTTPS para liberar o acesso.'); return; }
+      if (!('serviceWorker' in navigator)) { fail('Este navegador não oferece suporte a service worker, necessário para abrir o CityFrame 3D protegido. Use uma versão atual do Chrome, Edge, Firefox ou Safari.'); return; }
+      if (!window.indexedDB) { fail('Este navegador está bloqueando o armazenamento local (IndexedDB), necessário para abrir o CityFrame 3D protegido.'); return; }
+
+      function db() {
+        return new Promise(function (res, rej) {
+          var r = indexedDB.open('cf3d-protecao', 1);
+          r.onupgradeneeded = function () { r.result.createObjectStore('chaves'); };
+          r.onsuccess = function () { res(r.result); }; r.onerror = function () { rej(r.error); };
+        });
+      }
+      function idbGet(k) { return db().then(function (d) { return new Promise(function (res, rej) { var t = d.transaction('chaves').objectStore('chaves').get(k); t.onsuccess = function () { res(t.result); }; t.onerror = function () { rej(t.error); }; }); }).catch(function () { return undefined; }); }
+      function idbSet(k, v) { return db().then(function (d) { return new Promise(function (res, rej) { var t = d.transaction('chaves', 'readwrite').objectStore('chaves').put(v, k); t.onsuccess = function () { res(); }; t.onerror = function () { rej(t.error); }; }); }); }
+      function idbDel(k) { return db().then(function (d) { return new Promise(function (res) { var t = d.transaction('chaves', 'readwrite').objectStore('chaves').delete(k); t.onsuccess = function () { res(); }; t.onerror = function () { res(); }; }); }).catch(function () {}); }
+
+      function derive(pw) {
+        var enc = new TextEncoder();
+        return crypto.subtle.importKey('raw', enc.encode(pw), 'PBKDF2', false, ['deriveBits']).then(function (base) {
+          return crypto.subtle.deriveBits({ name: 'PBKDF2', salt: b64d(CFG.salt), iterations: CFG.iter, hash: 'SHA-256' }, base, 256);
+        });
+      }
+      function check(raw) {
+        return crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['decrypt']).then(function (k) {
+          return crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64d(CFG.ver.iv) }, k, b64d(CFG.ver.dados));
+        }).then(function (p) { return new TextDecoder().decode(p) === 'cityframe-ok'; }, function () { return false; });
+      }
+      function ask(sw, msg, ms) {
+        return new Promise(function (res) {
+          if (!sw) { res(null); return; }
+          var ch = new MessageChannel(), done = false;
+          var t = setTimeout(function () { if (!done) { done = true; res(null); } }, ms || 1500);
+          ch.port1.onmessage = function (e) { if (!done) { done = true; clearTimeout(t); res(e.data); } };
+          try { sw.postMessage(msg, [ch.port2]); } catch (e) { clearTimeout(t); res(null); }
+        });
+      }
+      function waitState(sw, states) {
+        return new Promise(function (res) {
+          if (!sw || states.indexOf(sw.state) >= 0) { res(); return; }
+          sw.addEventListener('statechange', function f() { if (states.indexOf(sw.state) >= 0 || sw.state === 'redundant') { sw.removeEventListener('statechange', f); res(); } });
+        });
+      }
+      // Garante que quem controla a página é o service worker da proteção (e não uma versão antiga em claro).
+      function ensureSW() {
+        var base = new URL('./', location.href).href;
+        return navigator.serviceWorker.register(base + 'sw.js', { scope: base, updateViaCache: 'none' }).then(function (reg) {
+          return reg.update().catch(function () {}).then(function () { return reg; });
+        }).then(function (reg) {
+          if (reg.installing) return waitState(reg.installing, ['installed', 'activated']).then(function () { return reg; });
+          return reg;
+        }).then(function (reg) {
+          var ctrl = navigator.serviceWorker.controller;
+          if (!ctrl) {
+            var w = reg.waiting || reg.installing;
+            if (w && w.state !== 'activated') { try { w.postMessage('skipWaiting'); } catch (e) {} }
+            return navigator.serviceWorker.ready.then(function () {
+              if (navigator.serviceWorker.controller) return null;
+              return new Promise(function (res) { navigator.serviceWorker.addEventListener('controllerchange', function () { res(null); }, { once: true }); setTimeout(function () { res(null); }, 4000); });
+            });
+          }
+          return ask(ctrl, 'cf3d-protegido', 1500).then(function (r) {
+            if (r === 'cf3d-protegido') return null;
+            // Controlador antigo (versão em claro): ativa a proteção e recarrega.
+            var tries = 0;
+            function kick() {
+              var w = reg.waiting;
+              if (w) { w.postMessage('skipWaiting'); return; }
+              if (++tries < 20) setTimeout(kick, 250);
+            }
+            return new Promise(function (res) {
+              navigator.serviceWorker.addEventListener('controllerchange', function () { res('reload'); }, { once: true });
+              kick();
+              setTimeout(function () { res('reload'); }, 8000);
+            });
+          });
+        });
+      }
+
+      function openApp(raw, remember) {
+        var ctrl = navigator.serviceWorker.controller;
+        if (!ctrl) return Promise.reject(new Error('sem controlador'));
+        return ask(ctrl, { tipo: 'cf3d-chave', chave: raw, lembrar: !!remember }, 4000).then(function (r) {
+          if (r !== 'ok') throw new Error('chave recusada');
+          return fetch(location.href, { cache: 'no-store', credentials: 'same-origin', headers: { 'X-CF3D-App': '1' } });
+        }).then(function (res) {
+          if (!res.ok || res.headers.get('X-CF3D') !== 'app') throw new Error('app indisponível');
+          return res.text();
+        }).then(function (html) {
+          if (html.indexOf('id="cf3d-gate"') >= 0 || html.indexOf('data-cf3d-gate') >= 0) throw new Error('bloqueado');
+          document.open(); document.write(html); document.close();
+        });
+      }
+
+      var ready = ensureSW().then(function (r) {
+        if (r === 'reload') {
+          var n = Number(sessionStorage.getItem('cf3d-recarga') || '0');
+          if (n < 2) { sessionStorage.setItem('cf3d-recarga', String(n + 1)); location.reload(); return false; }
+        }
+        try { sessionStorage.removeItem('cf3d-recarga'); } catch (e) {}
+        if (!navigator.serviceWorker.controller) throw new Error('O service worker da proteção não assumiu a página. Recarregue para tentar de novo.');
+        var c = navigator.serviceWorker.controller;
+        return ask(c, 'cf3d-protegido', 1500).then(function (x) {
+          if (x !== 'cf3d-protegido') throw new Error('A versão antiga do CityFrame 3D ainda controla esta página. Feche todas as abas do app e abra de novo.');
+          return true;
+        });
+      });
+
+      ready.then(function (ok) {
+        if (!ok) return;
+        return idbGet('chave').then(function (saved) {
+          var sess = null; try { sess = sessionStorage.getItem('cf3d-chave'); } catch (e) {}
+          var raw = saved ? new Uint8Array(saved) : (sess ? b64d(sess) : null);
+          if (!raw) return false;
+          return check(raw).then(function (good) {
+            if (!good) { idbDel('chave'); try { sessionStorage.removeItem('cf3d-chave'); } catch (e) {} return false; }
+            sub.textContent = 'Abrindo…';
+            return openApp(raw, !!saved).then(function () { return true; }, function () { return false; });
+          });
+        }).then(function (opened) { if (!opened) { sub.textContent = 'Acesso protegido por senha'; show(form); setTimeout(function () { senha.focus(); }, 50); } });
+      }).catch(function (e) { fail((e && e.message) || 'Não foi possível iniciar a proteção. Recarregue a página.'); });
+
+      form.addEventListener('submit', function (ev) {
+        ev.preventDefault();
+        erro.textContent = '';
+        var pw = senha.value;
+        if (!pw) { erro.textContent = 'Digite a senha.'; return; }
+        entrar.disabled = true; entrar.textContent = 'Verificando…';
+        ready.then(function () { return derive(pw); }).then(function (raw) {
+          return check(raw).then(function (good) {
+            if (!good) { erro.textContent = 'Senha incorreta.'; senha.select(); throw { silent: true }; }
+            var rem = lembrar.checked;
+            var store = rem ? idbSet('chave', raw) : idbDel('chave');
+            try { if (rem) sessionStorage.removeItem('cf3d-chave'); else { var b = ''; var u = new Uint8Array(raw); for (var i = 0; i < u.length; i++) b += String.fromCharCode(u[i]); sessionStorage.setItem('cf3d-chave', btoa(b)); } } catch (e) {}
+            senha.value = '';
+            return store.then(function () { sub.textContent = 'Abrindo…'; return openApp(raw, rem); });
+          });
+        }).catch(function (e) {
+          if (!(e && e.silent)) erro.textContent = 'Não foi possível abrir o app. Recarregue e tente de novo.';
+          sub.textContent = 'Acesso protegido por senha';
+        }).then(function () { entrar.disabled = false; entrar.textContent = 'Entrar'; });
+      });
+    })();
+    </script>
+  </body>
+</html>
